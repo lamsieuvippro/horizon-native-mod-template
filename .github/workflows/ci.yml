@@ -53,6 +53,8 @@ jobs:
           git clone https://github.com/horizon-rust/horizon-mixins ../horizon-mixins
           git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_mixins_revision"])')"
           cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
+      - name: Every bundle against the pin: revisions, modules, hooks (nothing compiled)
+        run: python3 tools/check_bundle.py --horizon ../horizon --mods target/bundles
       - name: Stage, check and test every bundle on the pinned source
         run: |
           python3 tools/horizon.py check --horizon ../horizon --target-dir ../horizon-target

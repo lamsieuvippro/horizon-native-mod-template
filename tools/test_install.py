@@ -304,6 +304,39 @@ def an_empty_folder_and_a_folder_of_files_both_work(root):
     assert len(report["installed"]) == 2, report
 
 
+@case
+def a_bundle_that_names_a_missing_hook_is_caught_by_check_bundle(root):
+    """`check_bundle` reads a bundle against the pin's native-hooks.json; a hook the pin
+    does not have, or a helper the bundle does not carry, is reported."""
+    import check_bundle
+    hooks = {"demo_hook": 1}
+    horizon = root / "horizon"
+    manifest = {"schema": 1, "id": "demo_mod", "version": "1.0.0", "game": install.GAME,
+                "horizon": check_bundle.PIN, "mixins": check_bundle.MIXINS}
+    mixin = (
+        '[mod]\nid = "demo_mod"\nversion = "1.0.0"\n'
+        f'[compatibility]\nhorizon_revision = "{check_bundle.PIN}"\n'
+        '[[injection]]\nid = "ok"\nhook = "demo_hook"\nkind = "HEAD"\nhelper = "x.rs"\n'
+        '[[injection]]\nid = "missing-hook"\nhook = "not_a_hook"\nkind = "HEAD"\nhelper = "x.rs"\n'
+        '[[injection]]\nid = "missing-helper"\nhook = "demo_hook"\nkind = "HEAD"\nhelper = "gone.rs"\n'
+    )
+    path = root / "demo_mod-1.0.0.hnmod"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("horizon-native.json", json.dumps(manifest))
+        archive.writestr("mixins/demo_mod/horizon-mixin.toml", mixin)
+        archive.writestr("mixins/demo_mod/x.rs", "fn x() {}\n")
+    old = check_bundle.native_hooks
+    check_bundle.native_hooks = lambda _horizon: hooks
+    try:
+        report = check_bundle.check(horizon, path)
+    finally:
+        check_bundle.native_hooks = old
+    problems = "\n".join(report["problems"])
+    assert "no hook 'not_a_hook'" in problems, problems
+    assert "helper gone.rs is not in the bundle" in problems, problems
+    assert not any(p.startswith("injection ok:") for p in report["problems"]), problems
+
+
 def run_real(directory):
     """Read every real `.hnmod`/`.hmod` in `directory`; report what the installer says."""
     rows = []

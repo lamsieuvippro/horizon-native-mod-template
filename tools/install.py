@@ -44,6 +44,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from itertools import groupby
 import tomllib
 import urllib.request
 import zipfile
@@ -360,10 +361,12 @@ def revoked(index):
 
 
 def choice(index, project):
-    """The version of `project` this game installs, or why there is none.
+    """The version of `project` this game installs: (version, kind, why, category).
 
-    Returns (version, "bundle" | "content") or (None, why). Newest first, for this game,
-    not taken down, the way `Index::installable` and the launcher's `newest` pick.
+    `kind` is `"bundle"` or `"content"` when there is a version, else None; `why` says why
+    there is none, and `category` is a stable label for grouping (`"?ios-hmod"`, ...).
+    Newest first, for this game, not taken down, the way `Index::installable` and the
+    launcher's `newest` pick.
     """
     taken_down = revoked(index)
     versions = [
@@ -377,39 +380,39 @@ def choice(index, project):
     if project.get("kind") == "native-mod":
         for version in versions:
             if name(version).endswith(".hnmod"):
-                return version, "bundle"
+                return version, "bundle", None, "bundle"
         for version in versions:
             if name(version).endswith(".hmod"):
-                return None, (
+                return None, None, (
                     f"{name(version)} is a .hmod source package with no horizon-native.json: "
                     "the iOS catalog's format. The game at "
                     f"{PIN[:7]} builds native mods from `.hnmod` bundles only"
-                )
-        return None, f"the registry has no native-mod file for {GAME}"
+                ), "ios-hmod"
+        return None, None, f"the registry has no native-mod file for {GAME}", "no-version"
     if project.get("kind") == "mod":
         for version in versions:
             if name(version).endswith(".hmod") and not needs_port(version):
-                return version, "content"
+                return version, "content", None, "content"
         for version in versions:
             if needs_port(version):
-                return None, (
+                return None, None, (
                     f"{name(version)} carries code (capabilities: "
                     f"{', '.join(version.get('capabilities') or []) or 'none'}): the game doesn't "
                     "run `.hmod` code any more (mod_registry::needs_port). Install it as a mixin "
                     "bundle (`.hnmod`) or compile it in"
-                )
-        return None, f"the registry has no content mod for {GAME}"
-    return None, f"it is a {project.get('kind')}, not a mod"
+                ), "carries-code"
+        return None, None, f"the registry has no content mod for {GAME}", "no-version"
+    return None, None, f"it is a {project.get('kind')}, not a mod", "not-mod"
 
 
 def entry(index, mod_id):
-    """(project, version, kind, why) for `mod_id`, or (None, None, None, why)."""
+    """(project, version, kind, why) for `mod_id`; version and kind are None without one."""
     for project in index.get("projects", []):
         if isinstance(project, dict) and project.get("id") == mod_id:
             if project.get("kind") not in ("native-mod", "mod"):
                 return project, None, None, f"it is a {project.get('kind')}, not a mod"
-            version, kind = choice(index, project)
-            return project, version, kind, None if version else kind
+            version, kind, why, _ = choice(index, project)
+            return project, version, kind, why
     return None, None, None, f"the registry has no mod {mod_id}"
 
 
@@ -716,37 +719,49 @@ def main():
         print(json.dumps(installed(args[0]), indent=1, sort_keys=True))
     elif command == "names" and len(args) == 1:
         print(", ".join(f"{mod_id} {e['version']}" for mod_id, e in sorted(installed(args[0]).items())))
-    elif command == "list" and len(args) == 1:
-        index, local_files, local = load_source(args[0])
+    elif command == "list" and args:
+        verbose = args[-1] in ("-v", "--verbose")
+        source = args[0] if not verbose else args[0]
+        index, local_files, local = load_source(source)
         if index is not None:
-            rows = []
+            installable, refused, others = [], [], {}
             for project in index.get("projects", []):
-                if not isinstance(project, dict) or project.get("kind") not in ("native-mod", "mod"):
-                    continue
-                mod_id = project.get("id")
+                mod_id = project.get("id") if isinstance(project, dict) else None
                 if not isinstance(mod_id, str) or not ID.match(mod_id):
                     continue
-                version, kind = choice(index, project)
-                if version is None:
-                    rows.append(f"{mod_id}\t-\t{kind}")
+                if project.get("kind") not in ("native-mod", "mod"):
+                    others[project.get("kind")] = others.get(project.get("kind"), 0) + 1
                     continue
+                version, kind, why, category = choice(index, project)
+                if version is None:
+                    refused.append((mod_id, category, why))
+                    continue
+                installable.append((mod_id, project.get("name", mod_id), version.get("version"), kind))
+            for mod_id, name, version, kind in sorted(installable):
                 label = "mixin bundle (.hnmod, built in)" if kind == "bundle" else "content mod (.hmod, installed)"
-                rows.append(f"{mod_id}\t{project.get('name', mod_id)} {version.get('version')}\t{label}")
-            print("\n".join(sorted(rows)))
-        for path in local_files or []:
-            try:
-                mod_id = manifest_id(path)
-            except Refused:
-                continue
-            with zipfile.ZipFile(path) as archive:
-                names = archive.namelist()
-                if "horizon-native.json" in names:
-                    manifest = json.loads(archive.read("horizon-native.json"))
-                    label = "mixin bundle (.hnmod, built in)"
+                print(f"{mod_id}\t{name} {version}\t{label}")
+            for category, group in groupby(sorted(refused, key=lambda r: r[1]), key=lambda r: r[1]):
+                group = list(group)
+                # One reason for many ids (an iOS `.hmod` catalog): said once, counted.
+                if verbose or len(group) == 1:
+                    for mod_id, _, why in sorted(group):
+                        print(f"# {mod_id}\t-\t{why}", file=sys.stderr)
                 else:
-                    manifest = tomllib.loads(archive.read("horizon-mod.toml").decode("utf-8"))
-                    label = "content mod (.hmod, installed)"
-            print(f"{mod_id}\t{manifest.get('name', mod_id)} {manifest.get('version', '?')}\t{label} ({path.name})")
+                    print(f"# {len(group)} more ({category}): {group[0][2]}", file=sys.stderr)
+            if verbose and others:
+                print("\n# not mods: " + ", ".join(f"{k} {v}" for k, v in sorted(others.items())), file=sys.stderr)
+            print(f"\n# {len(installable)} installable, {len(refused)} not", file=sys.stderr)
+        for path in local_files or []:
+            # What `add` would do with this very file, not a guess from its name.
+            try:
+                kind, _, manifest = inspect(path)
+            except Refused as e:
+                print(f"# {path.name}\t-\t{e}", file=sys.stderr)
+                continue
+            label = ("mixin bundle (.hnmod, built in)" if kind == "native"
+                     else "content mod (.hmod, installed)")
+            print(f"{manifest.get('id')}\t{manifest.get('name', manifest.get('id'))} "
+                  f"{manifest.get('version', '?')}\t{label} ({path.name})")
     else:
         raise SystemExit(__doc__)
 

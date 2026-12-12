@@ -9,9 +9,11 @@ is listed per row, and the real files each run read are named.
 |---|---|
 | `tools/install.py` install paths | **Run against real registry files.** A real `.hnmod` bundle (`zoomify-1.1.1.hnmod`, 417,450 B) and a real content `.hmod` (`additional_lights.hmod`, 262,863 B, SHA-256 equal to the registry's `9fc4f2f9…b83`) were installed into a fresh game folder: `horizon-native-mods/zoomify.hnmod` whole, `horizon-mods/additional_lights.hmod`, `mod.zoomify:true` + `mod.additional_lights:true` in `horizon-mods.txt`; `info`/`names` read them back |
 | `tools/install.py` refusals | **Run on real files.** `ambientsounds.hmod` (a `[native]` SDK source package, 2.0 MB) and `punchy-code.hnmod` (a wrapped iOS build tree) are refused with the reason and nothing is written; both are formats the game at the pin does not read |
-| `tools/test_install.py` | **Run: 17/17 cases pass.** Built fixtures only: both install paths, code-carrying `.hmod`, `[native]` package, `mod.wasm`, escaping paths, a source outside `mixins/<id>/`, manifest/mixin disagreement, non-40-hex revisions, taken-down versions, newest-version choice, a swapped file, non-release addresses, remove/turn-off, a folder of files. `REAL=<dir>` also reads real files and was run on five real `.hnmod`s, one real content `.hmod` and two refused packages |
+| `tools/test_install.py` | **Run: 18/18 cases pass.** Built fixtures only: both install paths, code-carrying `.hmod`, `[native]` package, `mod.wasm`, escaping paths, a source outside `mixins/<id>/`, manifest/mixin disagreement, non-40-hex revisions, taken-down versions, newest-version choice, a swapped file, non-release addresses, remove/turn-off, a folder of files, and `check_bundle` on a bundle with a hook the pin lacks. `REAL=<dir>` also reads real files and was run on five real `.hnmod`s, one real content `.hmod` and two refused packages |
 | `tools/package.py` + `tools/check_bundles.py` | **Run:** both bundles packaged byte-for-byte reproducibly (`example_mod-0.2.0.hnmod` 1,502 B `682ecf6e…bf4`, `slow_wear-0.1.0.hnmod` 4,664 B `99115a1f…b86` — the same digests as before this change), then read back through the installer's reader |
-| `tools/horizon.py` game-folder staging | **Run, partly:** the unpack step (`horizon-native-mods/*.hnmod` → `target/installed/<id>/`) was run on a folder `install.py` filled; both bundles appear with their files. `plan`/`apply` and Cargo were **not** run (needs the mixins CLI and crates) |
+| `tools/check_bundle.py` | **Run on real bundles.** Read against `/tmp/horizon` at `fdc87aec`: `zoomify-1.1.1.hnmod` (5 modules, 23 injections, every hook in the pin's `native-hooks.json`) **passes**; `baritone-1.1.52`, `fast_trading-1.0.0` and `spotify_hud-1.0.0` pin other revisions (6475f62, 3fb4c31, 20186e4) and are reported as such, not failed; `punchy-code.hnmod` is not a bundle this game reads; both bundles here pass |
+| `tools/install.py list` | **Run on the 298-project iOS index:** prints 54 installable content mods, then `221 more (ios-hmod)` with one reason and `twilightforest` with its own. On a folder of real files it reports each file as `add` would treat it |
+| `tools/horizon.py` game-folder staging | **Run, partly:** the unpack step (`horizon-native-mods/*.hnmod` → `target/installed/<id>/`) was run on a folder `install.py` filled; both bundles appear with their files. `plan`/`apply` and Cargo were **not** run (needs the mixins CLI and crates: `cargo build --offline` in `/tmp/horizon-mixins` stops at `no matching package named cargo_metadata found`) |
 | Bundle sources against a stand-in game | Run earlier: both bundles' hooks and `runtime.rs` modules type-checked by rustc 1.100.1 (edition 2024) |
 | Both `runtime.rs` files as `crates/runtime-tests` compiles them | Run earlier: type-checked by rustc 1.100.1 with their tests |
 | `cargo fmt` / `clippy` / `cargo test --workspace` | Not run here (needs crates) |
@@ -21,6 +23,16 @@ is listed per row, and the real files each run read are named.
 
 ## What the registry really serves (checked 2026-12-12)
 
+There are **two** indexes, and they disagree. The one the launcher and the game read is
+built by `horizon-rust/horizon-mods`'s `cargo horizon-mod` index step from `mods/<id>.toml`;
+the branch the site currently publishes (`deploy/r6-mods`) lists 45 projects: 44
+`native-mod` as **`.hnmod` bundles** and one content `mod` as a `.hmod`. `main` has since
+been rewritten for `.hmod` native source packages (346 entries, 653 `.hmod` native
+versions), but the registry's own README gates that behind a "cutover activation gate":
+"do not merge/activate this catalogue removal … until the matching signed game, SDK and
+launcher are published and real native and wasm staging/index/install canaries pass". So at
+this repository's pin (`fdc87aec`) an `.hnmod` is still what a native mod is.
+
 `horizon-rust/horizon-mods`'s published index at `horizon-rust.github.io/horizon-mods/index.json`
 is built from `mods/<id>.toml`; the branch the site publishes (`deploy/r6-mods`) lists 45
 projects: 44 `native-mod` as **`.hnmod` bundles** and one content `mod` as a `.hmod`. A
@@ -29,7 +41,7 @@ e.g. `zoomify-1.1.1.hnmod` (417 KB, 41 files, both revisions `fdc87aec`/`5a64af9
 
 The iOS catalog (`horizon-pocket-edition-ios`, `packaging/ios/registry/index.json`) is a
 *different* index: 221 `native-mod` entries, all `.hmod` source packages with a `[native]`
-table. The game at `fdc87aec` reads neither that table nor `.hmod` native code
+table (the SDK format: `[native] game/horizon/mixins` inside `horizon-mod.toml`). The game at `fdc87aec` reads neither that table nor `.hmod` native code
 (`mod_registry::needs_port`, `horizon_mods::manifest`'s `deny_unknown_fields`), so
 `install.py` refuses them, saying so. A native mod is only installable as an `.hnmod` from
 the published index.

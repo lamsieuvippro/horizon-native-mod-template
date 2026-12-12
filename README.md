@@ -45,6 +45,10 @@ python3 tools/install.py names GAME
 python3 tools/install.py remove GAME zoom
 ```
 
+`list` prints only the mods a game at this pin can install and groups the rest by reason
+(`-v` prints every id). Against the iOS catalog's index it prints 54 content mods and
+`221 more (ios-hmod): …`, because that catalog's native mods are all `[native]` packages.
+
 `SOURCE` is a registry index (a file or an https URL), a folder of `.hnmod`/`.hmod` files,
 or one file. Each downloaded file is checked against the index's size and SHA-256 before
 it is opened, and against Horizon's own reader rules (`horizon_mods::index::native::
@@ -104,6 +108,28 @@ puts Cargo's output elsewhere. Build with every bundle of a player's build toget
 name the same Horizon and horizon-mixins revisions, and the launcher refuses a mix that does
 not.
 
+## Does a real bundle stage on this pin?
+
+A registry bundle builds here only if it names this repository's pin. `check_bundle.py`
+answers that **without compiling anything**, reading the pin's own files:
+
+```sh
+python3 tools/check_bundle.py --horizon ../horizon --mods GAME       # a game folder's .hnmod files
+python3 tools/check_bundle.py --horizon ../horizon target/bundles/*.hnmod
+```
+
+It reports, per bundle: whether `[compatibility] horizon_revision` and the `.hnmod`'s
+`mixins` are `compatibility.json`'s (horizon-mixins refuses anything else with
+`E_REVISION`), whether every `[[module]]` target file is at the pin and every module's
+`source` is inside the bundle, and whether every `hook = "…"` is a hook of the pin's
+`native-hooks.json` at the version the bundle asks (an exact `target = "…"` is looked up as
+a `fn` in that module's file). A bundle for another pin is reported as such, not failed:
+the launcher builds it on its own pin, this repository does not.
+
+Checked this way, `zoomify-1.1.1.hnmod` — a real registry bundle, pinned to the same
+`fdc87aec`/`5a64af9` — passes with 5 modules and 23 injections; `baritone`, `fast_trading`
+and `spotify_hud` pin other revisions and are reported as such; both bundles here pass.
+
 ## Write a bundle
 
 ```text
@@ -115,6 +141,7 @@ mixins/<id>/
   <crate>/Cargo.toml                a bundle crate's own package, when it needs one
 tools/install.py                   Registry fetch → game folder, as the launcher and game install
 tools/test_install.py              Installs built fixtures and reads real files back; no network
+tools/check_bundle.py              A bundle against the pin: revisions, modules, hooks; no compile
 tools/horizon.py                   Export → plan → apply → check/build/test, all bundles at once
 tools/package.py                   Every bundle → target/bundles/<id>-<version>.hnmod
 tools/test_template.py             Tiny compiled fixture; no Horizon checkout/assets needed
