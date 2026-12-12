@@ -7,8 +7,8 @@ licence/readme files the registry allows), with fixed dates and modes, so the sa
 give the same bytes and the same SHA-256. Horizon's `horizon_mods::index::native` reads it without
 running anything; the launcher compiles it on the pinned Horizon revision.
 
-    tools/package.py            # every bundle of mixins/
-    tools/package.py --mod e4mc # one of them
+    tools/package.py                   # every bundle of mixins/
+    tools/package.py --mod slow_wear   # one of them
 """
 import argparse
 import hashlib

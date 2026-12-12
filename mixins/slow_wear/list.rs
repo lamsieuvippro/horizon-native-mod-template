@@ -1,6 +1,7 @@
-// The mod's row in Options > Mods (`native_mods`): id, title, description and keys.
-fn e4mc_list(mods: &mut Vec<crate::mod_api::NativeMod>) {
-    use crate::game::e4mc as m;
+// `native_mods` HEAD: Slow wear's row in Options > Mods, which is also the way into the
+// page its button lives on.
+fn slow_wear_list(mods: &mut Vec<crate::mod_api::NativeMod>) {
+    use crate::game::slow_wear as m;
     mods.push(crate::mod_api::NativeMod {
         id: m::ID.into(),
         title: format!("{} {}", m::NAME, env!("CARGO_PKG_VERSION")),

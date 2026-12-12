@@ -57,6 +57,17 @@ impl Game<'_> {
     pub fn native_player_logged_in(&mut self, player: u128, _name: &str) {
         self.log.push(format!("joined {player}"));
     }
+    pub fn native_item_damaged(
+        &mut self,
+        player: u128,
+        name: &str,
+        item: &str,
+        amount: &mut i32,
+        cancel: &mut bool,
+    ) {
+        self.log.push(format!("wore {item} by {amount} for {name} at {player}{}",
+                              if *cancel { " (cancelled)" } else { "" }));
+    }
     pub fn native_server_stopping(&mut self, _dedicated: bool) {
         self.log.push("server stopping".to_string());
     }
@@ -121,7 +132,9 @@ HOOKS = """
     {"name": "server_stopping", "version": 1,
      "target": "horizon_client::game::Game<'_>::native_server_stopping"},
     {"name": "tick", "version": 1,
-     "target": "horizon_client::game::Game<'_>::native_tick"}
+     "target": "horizon_client::game::Game<'_>::native_tick"},
+    {"name": "item_damaged", "version": 1,
+     "target": "horizon_client::game::Game<'_>::native_item_damaged"}
   ]
 }
 """
@@ -175,6 +188,7 @@ def main():
                                 '--trust-native-mods']).stdout)
         assert check['injections'] == report['injections']
         assert check['modules'] == report['modules']
+        # Every bundle's module tests ran inside the fixture (`slow_wear` alone has six).
         assert 'test result: ok' in check['cargo_stdout'], check['cargo_stdout']
         first = snapshot(stage)
         again = json.loads(run([str(cli), 'check', *base, '--out', str(stage),
@@ -202,7 +216,7 @@ def main():
                               '--mods', str(unknown), '--out', str(scratch / 'bad.json')],
                              capture_output=True, text=True)
         assert bad.returncode and json.loads(bad.stderr)['code'] == 'E_HOOK_UNKNOWN'
-        assert 'tick' in json.loads(bad.stderr)['message']
+        assert 'item_damaged' in json.loads(bad.stderr)['message']
     print(json.dumps({'status': 'ok', 'bundles': sorted(where),
                       'compiled_runtime_and_original_body': True,
                       'only_planned_asts_changed': True, 'deterministic_bytes_and_mtimes': True,

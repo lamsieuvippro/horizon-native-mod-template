@@ -11,11 +11,15 @@ the same ones, and the build applies them one after the other.
 Two bundles are in this template:
 
 - `mixins/example_mod/`: one HEAD hook before `Game::break_block`, the smallest bundle there is.
-- `mixins/e4mc/`: e4mc (share a world over the relay), with five named hooks, its own crate
-  (`tunnel`, a blocking WebSocket client on the locked tungstenite/rustls) and settings pages.
+- `mixins/slow_wear/`: a small gameplay mod. Four named hooks (`mods`, `settings`,
+  `settings_click`, `item_damaged`), a settings page of its own, and pure logic in
+  `runtime.rs`. It shows the shape of a real mod: a row in Options > Mods, a page with one
+  button, and a hook that changes what the server does (`amount`/`cancel` at
+  `ItemStack.hurtAndBreak`).
 
-Both bundle sources are also plain Rust: `mixins/<id>/runtime.rs` is compiled by the
-repository's own `[lib]` and by Horizon once the bundle is staged, so its tests run in both.
+Both `runtime.rs` files are plain Rust with no game types: `crates/runtime-tests` compiles them
+as modules, so `cargo test --workspace` runs both bundles' tests without Horizon, and Horizon
+compiles the very same files into the game when the bundle is staged.
 
 ## Install mods like the launcher does
 
@@ -24,7 +28,7 @@ and horizon-mixins revisions it was built for) and its `mixins/<id>/` sources. H
 reader never runs anything, and neither does `tools/install.py`:
 
 ```sh
-python3 tools/install.py fetch SOURCE mods/ e4mc fast_trading
+python3 tools/install.py fetch SOURCE mods/ slow_wear fast_trading
 python3 tools/install.py add target/bundles/example_mod-0.2.0.hnmod mods/
 python3 tools/install.py list https://horizon-rust.github.io/horizon-mods/index.json
 python3 tools/install.py info mods/
@@ -105,21 +109,21 @@ registry finds a bundle by its folder), then:
 4. Put pure logic in `runtime.rs`: it is the `[[module]]` injected as `crate::game::<name>`
    and the repository's own `[lib]`. No inner `//!` attributes, external `mod` files or
    `include!`; ordinary comments and inline modules are fine.
-5. A bundle that needs its own code calls it `crate::<mod>, <crate's package>` in a helper
-   (`e4mc_tunnel::share(..)` in `mixins/e4mc/`); the crate's dependencies must already be in
-   Horizon's `Cargo.lock` (docs/native-mods.md, "The mod's crate").
+5. A bundle that needs a crate of its own adds one under `mixins/<id>/<crate>/` and a
+   `[[crate]]` entry (`id`, `path`); the crate's dependencies must already be in Horizon's
+   `Cargo.lock` (docs/native-mods.md, "The mod's crate"). Neither bundle here needs one:
+   `slow_wear` is all standard library.
 
-`[[crate]]` takes registry dependencies only, in Horizon's lock: tungstenite 0.30, rustls
-0.23, serde_json, sha1 0.10, base64, rand 0.10 and the like. A feature that would pull a
-crate the lock lacks fails staging (`E_CRATE_DEPENDENCY`) or `cargo fetch --locked` — that is
-why `mixins/e4mc/tunnel` writes the WebSocket upgrade itself instead of using tungstenite's
-`handshake` feature (http/httparse/sha1 0.11 are not locked).
+`[[crate]]` takes registry dependencies only, in Horizon's lock (tungstenite 0.30, rustls
+0.23, mysql 28, serde_json, sha1 0.10 and the like). A feature that would pull a crate the
+lock lacks fails staging (`E_CRATE_DEPENDENCY`) or `cargo fetch --locked`; check the feature
+list against `Cargo.lock` before adding one.
 
 ## Package and publish
 
 ```sh
 python3 tools/package.py                 # every bundle, into target/bundles/
-python3 tools/package.py --mod e4mc      # one of them
+python3 tools/package.py --mod slow_wear # one of them
 ```
 
 Each file is byte-for-byte reproducible (`horizon-native.json` with the schema, id, version,
@@ -154,7 +158,6 @@ pristine source; `test_stage.py` runs it on a real pinned export. CI runs the st
 checks and the tiny fixture; the full native build needs Horizon's crates cached on the
 runner. See [VALIDATION.md](VALIDATION.md).
 
-Build/staging tooling is adapted from the MIT-licensed Veinminer port; the e4mc bundle is a
-port of [TheMade4/e4mc](https://github.com/TheMade4/e4mc) (MIT). This repository includes no
-gameplay, Minecraft assets, game binaries or exported Horizon sources.
+Build/staging tooling is adapted from the MIT-licensed Veinminer port. This repository
+includes no Minecraft assets, game binaries or exported Horizon sources.
 License: [MIT](LICENSE).

@@ -1,20 +1,20 @@
 [mod]
-id = "e4mc"
-version = "0.2.0"
+id = "slow_wear"
+version = "0.1.0"
 priority = 100
 
 # The Nightly this repository stages: the hook names below are its native-hooks.json.
 [compatibility]
 horizon_revision = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
 
-# Pure logic, also the standalone Cargo library (`Cargo.toml`'s [lib]).
+# Pure logic and its tests; also a plain module of `crates/runtime-tests`.
 [[module]]
 id = "runtime"
 file = "crates/horizon-client/src/game.rs"
-name = "e4mc"
+name = "slow_wear"
 source = "runtime.rs"
 
-# A LAN host asks for a public address in Options > Mods and reads it in the chat.
+# Slow wear's row in Options > Mods, and the page behind it.
 [[injection]]
 id = "mods"
 hook = "mods"
@@ -25,6 +25,7 @@ bindings = [
   { name = "mods", ty = "&mut Vec<crate::mod_api::NativeMod>", value = "&mut *mods" },
 ]
 
+# The player's options page (Options > Mods > Slow wear): one button, the speed in turns.
 [[injection]]
 id = "settings"
 hook = "settings"
@@ -37,44 +38,32 @@ bindings = [
   { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
 ]
 
+# A click on that page: button 0 turns the speed to the next one and says so.
 [[injection]]
 id = "settings-click"
 hook = "settings_click"
 hook_version = 1
 kind = "HEAD"
-helper = "settings_click.rs"
+helper = "click.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "mod_id", ty = "&str", value = "mod_id" },
   { name = "button", ty = "usize", value = "button" },
 ]
 
-# A player joins: the address goes to them in the chat, once per domain (`native_tell`).
+# Every point of wear Unbreaking leaves over (native-hooks.json: `item_damaged`, server,
+# cancel): slow it down, or leave it out when the speed is "never".
 [[injection]]
-id = "player-logged-in"
-hook = "player_logged_in"
+id = "item-damaged"
+hook = "item_damaged"
 hook_version = 1
 kind = "HEAD"
-helper = "join.rs"
+helper = "wear.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "player", ty = "u128", value = "player" },
+  { name = "name", ty = "&str", value = "name" },
+  { name = "item", ty = "&str", value = "item" },
+  { name = "amount", ty = "&mut i32", value = "&mut *amount" },
+  { name = "cancel", ty = "&mut bool", value = "&mut *cancel" },
 ]
-
-# The server begins an orderly stop: close the tunnel and forget the domain.
-[[injection]]
-id = "server-stopping"
-hook = "server_stopping"
-hook_version = 1
-kind = "HEAD"
-helper = "stop.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-]
-
-# The tunnel client: a crate of its own, with registry dependencies only (tungstenite,
-# serde_json, rand, sha1, rustls, webpki-roots: every one is in the pinned Cargo.lock, and
-# tungstenite's `handshake` feature is off because http/httparse/sha1 0.11 are not).
-[[crate]]
-id = "tunnel"
-path = "tunnel"

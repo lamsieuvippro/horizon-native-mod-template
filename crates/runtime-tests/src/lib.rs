@@ -8,5 +8,5 @@
 #[path = "../../../mixins/example_mod/runtime.rs"]
 pub mod example_mod;
 
-#[path = "../../../mixins/e4mc/runtime.rs"]
-pub mod e4mc;
+#[path = "../../../mixins/slow_wear/runtime.rs"]
+pub mod slow_wear;
