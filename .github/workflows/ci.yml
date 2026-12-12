@@ -27,6 +27,7 @@ jobs:
         run: |
           python3 tools/package.py > target/bundles.json
           python3 tools/check_bundles.py target/bundles.json
+      - run: python3 tools/test_install.py
       - run: python3 tools/test_template.py
   native:
     # The full check: the pinned source, every bundle staged with the pinned horizon-mixins,

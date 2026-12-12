@@ -4,8 +4,14 @@
 `stage` exports Horizon's pinned commit, applies the bundles of `--mods`
 (default: this repository's `mixins/`) with the pinned horizon-mixins, and
 writes a staged workspace. `check`, `test` and `build` then run Cargo on that
-stage. Bundles installed from `.hnmod` files (`tools/install.py`) live in the
-same folder and are applied exactly like the ones written here.
+stage.
+
+`--mods` takes a folder of bundles, or a *game folder* as `tools/install.py`
+fills one: its `horizon-native-mods/<id>.hnmod` files are unpacked into
+`<MODS>/native/<id>/` first (the launcher unpacks them the same way, from
+`native_mods::installed_mods`), so a game folder's mods stage together. A
+bundle that pins revisions other than `compatibility.json`'s is refused here
+(horizon-mixins' `E_REVISION`); the launcher builds it on its own pin.
 """
 import argparse
 import contextlib
@@ -20,6 +26,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPAT = json.loads((ROOT / "compatibility.json").read_text())
@@ -85,13 +92,53 @@ def stage(horizon, stages):
     return out, True
 
 
+def unpacked(game, out):
+    """Unpack every `.hnmod` of a game folder's `horizon-native-mods/` into `out/<id>/`,
+    as `native_mods::installed_mods` does before a build. Returns `out`, or None when
+    `game` is not a game folder."""
+    source = game / "horizon-native-mods"
+    if not source.is_dir():
+        return None
+    bundles = sorted(source.glob("*.hnmod"))
+    if not bundles:
+        return None
+    if out.exists():
+        return out
+    temporary = Path(tempfile.mkdtemp(prefix=".bundles-", dir=out.parent))
+    try:
+        for path in bundles:
+            with zipfile.ZipFile(path) as archive:
+                names = archive.namelist()
+                if "horizon-native.json" not in names:
+                    raise ValueError(f"{path.name}: no horizon-native.json")
+                mod_id = json.loads(archive.read("horizon-native.json"))["id"]
+                prefix = f"mixins/{mod_id}/"
+                folder = temporary / mod_id
+                for name in names:
+                    if not name.startswith(prefix) or name.endswith("/"):
+                        continue
+                    target = folder / name[len(prefix):]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.read(name))
+        os.rename(temporary, out)
+    except BaseException:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    return out
+
+
 def bundles(mods):
-    """Every bundle folder of `mods`, sorted by folder name."""
+    """Every bundle folder of `mods`, sorted by folder name. A game folder (one with
+    `horizon-native-mods/`) has its `.hnmod` files unpacked first, into
+    `target/installed/`."""
     if not mods.is_dir():
         raise ValueError(f"--mods is not a directory: {mods}")
+    mods = unpacked(mods, ROOT / "target/installed") or mods
     found = sorted(p.parent for p in mods.glob("*/horizon-mixin.toml"))
     if not found:
-        raise ValueError(f"no bundle in {mods}: add mixins/<id>/horizon-mixin.toml or install one")
+        raise ValueError(
+            f"no bundle in {mods}: add mixins/<id>/horizon-mixin.toml or install one "
+            "(`tools/install.py add FILE GAME`)")
     return found
 
 

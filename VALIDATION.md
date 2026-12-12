@@ -3,18 +3,54 @@
 The tooling has not been compiled in this sandbox: crates.io is unreachable here, so the
 commands that build Cargo (the mixins CLI, Cargo on the stage, clippy, the fixture) are
 written and reviewed but must be run once on a machine with the caches. What *has* been run
-is listed per row.
+is listed per row, and the real files each run read are named.
 
 | Check | State |
 |---|---|
-| `tools/install.py add` / `fetch` / `names` / `list` / `info` | Run: a packaged bundle, a folder of bundles, mixed with `mixins/` bundles; id, path, size and SHA-256 checks behave as Horizon's reader does |
-| `tools/package.py` | Run: both bundles packaged; each archive re-read by a mirror of `horizon_mods::index::native`'s rules (schema 1, path rules, `.rs`/`.toml`/`data/` only, id and revision match) |
-| Bundle sources against a stand-in game | Run: `mixins/slow_wear`'s three hooks and `mixins/example_mod`'s hook, with both `runtime.rs` modules, type-checked by rustc 1.100.1 (edition 2024) |
-| Both `runtime.rs` files as `crates/runtime-tests` compiles them | Run: type-checked by rustc 1.100.1 with their tests |
+| `tools/install.py` install paths | **Run against real registry files.** A real `.hnmod` bundle (`zoomify-1.1.1.hnmod`, 417,450 B) and a real content `.hmod` (`additional_lights.hmod`, 262,863 B, SHA-256 equal to the registry's `9fc4f2f9…b83`) were installed into a fresh game folder: `horizon-native-mods/zoomify.hnmod` whole, `horizon-mods/additional_lights.hmod`, `mod.zoomify:true` + `mod.additional_lights:true` in `horizon-mods.txt`; `info`/`names` read them back |
+| `tools/install.py` refusals | **Run on real files.** `ambientsounds.hmod` (a `[native]` SDK source package, 2.0 MB) and `punchy-code.hnmod` (a wrapped iOS build tree) are refused with the reason and nothing is written; both are formats the game at the pin does not read |
+| `tools/test_install.py` | **Run: 17/17 cases pass.** Built fixtures only: both install paths, code-carrying `.hmod`, `[native]` package, `mod.wasm`, escaping paths, a source outside `mixins/<id>/`, manifest/mixin disagreement, non-40-hex revisions, taken-down versions, newest-version choice, a swapped file, non-release addresses, remove/turn-off, a folder of files. `REAL=<dir>` also reads real files and was run on five real `.hnmod`s, one real content `.hmod` and two refused packages |
+| `tools/package.py` + `tools/check_bundles.py` | **Run:** both bundles packaged byte-for-byte reproducibly (`example_mod-0.2.0.hnmod` 1,502 B `682ecf6e…bf4`, `slow_wear-0.1.0.hnmod` 4,664 B `99115a1f…b86` — the same digests as before this change), then read back through the installer's reader |
+| `tools/horizon.py` game-folder staging | **Run, partly:** the unpack step (`horizon-native-mods/*.hnmod` → `target/installed/<id>/`) was run on a folder `install.py` filled; both bundles appear with their files. `plan`/`apply` and Cargo were **not** run (needs the mixins CLI and crates) |
+| Bundle sources against a stand-in game | Run earlier: both bundles' hooks and `runtime.rs` modules type-checked by rustc 1.100.1 (edition 2024) |
+| Both `runtime.rs` files as `crates/runtime-tests` compiles them | Run earlier: type-checked by rustc 1.100.1 with their tests |
 | `cargo fmt` / `clippy` / `cargo test --workspace` | Not run here (needs crates) |
 | `python3 tools/test_template.py` | Not run here (needs the mixins CLI and Cargo) |
 | `python3 tools/test_stage.py` | Not run here (needs the mixins CLI and a Horizon checkout's Cargo cache) |
 | `python3 tools/horizon.py check` / `test` / `build` | Not run here (needs Horizon's locked crates) |
+
+## What the registry really serves (checked 2026-12-12)
+
+`horizon-rust/horizon-mods`'s published index at `horizon-rust.github.io/horizon-mods/index.json`
+is built from `mods/<id>.toml`; the branch the site publishes (`deploy/r6-mods`) lists 45
+projects: 44 `native-mod` as **`.hnmod` bundles** and one content `mod` as a `.hmod`. A
+`.hnmod`'s real layout is `horizon-native.json` + `mixins/<id>/{horizon-mixin.toml,*.rs}`,
+e.g. `zoomify-1.1.1.hnmod` (417 KB, 41 files, both revisions `fdc87aec`/`5a64af9`).
+
+The iOS catalog (`horizon-pocket-edition-ios`, `packaging/ios/registry/index.json`) is a
+*different* index: 221 `native-mod` entries, all `.hmod` source packages with a `[native]`
+table. The game at `fdc87aec` reads neither that table nor `.hmod` native code
+(`mod_registry::needs_port`, `horizon_mods::manifest`'s `deny_unknown_fields`), so
+`install.py` refuses them, saying so. A native mod is only installable as an `.hnmod` from
+the published index.
+
+The installer writes where Horizon reads: `horizon-native-mods/<id>.hnmod`
+(`native_mods::INSTALLED`, `launcher/src/native_mods.rs:610`) and `horizon-mods/<id>.hmod`
+(`mod_list::DIR`, `crates/horizon-client-render/src/mod_list.rs:14`), turning each on in
+`horizon-mods.txt` (`mod.<id>:true`, `browser::java::set_enabled`).
+
+## What could not be run here, and why
+
+No real registry file could be **downloaded** in this sandbox: `release-assets.githubusercontent.com`
+and `objects.githubusercontent.com` are TLS-blocked (every release asset fails with
+`SSL_ERROR_SYSCALL`/EOF), as are `horizon-rust.github.io` and `raw.githubusercontent.com`.
+The real files above came from their source repositories instead — `additional_lights.hmod`
+is the exact file the registry lists (SHA-256 matches), and the `.hnmod`s are the real
+published bundles from the reference repository. A run of
+`install.py fetch https://…/index.json GAME …` must be done on a machine with network access;
+its code path is `download()`'s SHA-256/size check, covered by fixtures here.
+
+## The pins
 
 The pins in `compatibility.json` were verified against the sources: the four
 `source_sha256` entries hash the files at `fdc87aec` (game.rs, game/native_hooks.rs,
@@ -23,21 +59,23 @@ and the hook names in `mixins/slow_wear/horizon-mixin.toml` are `native-hooks.js
 (`settings`, `settings_click`, `item_damaged`, all v1); `item_damaged`'s parameters are
 `(player: u128, name: &str, item: &str, amount: &mut i32, cancel: &mut bool)`, as
 `game/native_hooks.rs` and its call site in `game/enchant_effects.rs` (`ItemStack.hurtAndBreak`)
-have them.
-`horizon_mixins_revision` is `5a64af9`, the revision the reference iOS staging installs.
+have them. `horizon_mixins_revision` is `5a64af9`, the revision the reference iOS staging
+installs.
 
-The first full run to do, on a machine with crates.io reachable and a Horizon checkout that
-contains `fdc87aec`, is:
+## The first full run to do, on a machine with crates.io and the network
 
 ```sh
 cargo fetch --locked
 cargo fmt --all --check && cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo test --workspace --locked --offline
-python3 tools/install.py fetch https://horizon-rust.github.io/horizon-mods/index.json mods/ slow_wear
+python3 tools/test_install.py
+python3 tools/install.py add target/bundles GAME
+python3 tools/install.py fetch https://horizon-rust.github.io/horizon-mods/index.json GAME zoom veinminer
+python3 tools/install.py info GAME
 python3 tools/test_template.py
 python3 tools/test_stage.py --horizon ../horizon
-python3 tools/horizon.py check --horizon ../horizon
-python3 tools/horizon.py test  --horizon ../horizon
+python3 tools/horizon.py check --horizon ../horizon GAME
+python3 tools/horizon.py test  --horizon ../horizon GAME
 ```
 
 `tools/horizon.py` writes a JSON report (stage path, bundles, Cargo command and exit code)
@@ -45,7 +83,11 @@ and the raw log to `target/horizon-<action>.log`. A staged edit is refused: ever
 stage is recorded in `.horizon-mod-template.json`, and a stage whose bytes changed is built
 again rather than reused. These are compilation/test checks, not a fresh-build benchmark, and
 no game is launched: interactive behavior (the options page's button, a tool actually wearing
-out in a world) remains a manual check with prepared resources.
+out in a world, a registered block appearing) remains a manual check with prepared resources.
+
+A bundle that pins other revisions than this repository stages is refused by horizon-mixins
+with `E_REVISION`; `install.py` names that in `revision_note` when it installs such a bundle
+(the launcher builds it on its own pin, not this repository's).
 
 No Minecraft resources, game binaries or exported Horizon sources are committed; the tiny
 fixture in `tools/test_template.py` is a stand-in, not the game.

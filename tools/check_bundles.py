@@ -6,8 +6,8 @@
     python3 tools/check_bundles.py target/bundles.json
 
 checks every file `package.py` reported: the installer's reader (`tools/install.py`, the
-registry's own path and file rules, id and revision agreement) must accept it, and the
-manifest must say the revisions the packaging reported.
+registry's own path, file-kind, id and revision rules) must accept it, and the manifest
+must say the revisions the packaging reported.
 """
 import json
 from pathlib import Path
@@ -20,11 +20,12 @@ import install  # noqa: E402
 def main():
     entries = json.loads(Path(sys.argv[1]).read_text())
     for entry in entries:
-        files, manifest, version = install.checked(Path(entry['file']), entry['id'])
+        kind, files, manifest = install.inspect(Path(entry['file']), entry['id'])
+        assert kind == 'native', entry['id']
         assert manifest['horizon'] == entry['horizon'], entry['id']
         assert manifest['mixins'] == entry['mixins'], entry['id']
         assert manifest['version'] == entry['version'], entry['id']
-        print(json.dumps({'id': entry['id'], 'version': version, 'files': len(files)}))
+        print(json.dumps({'id': entry['id'], 'version': manifest['version'], 'files': len(files)}))
     return 0
 
 

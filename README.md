@@ -21,30 +21,51 @@ Both `runtime.rs` files are plain Rust with no game types: `crates/runtime-tests
 as modules, so `cargo test --workspace` runs both bundles' tests without Horizon, and Horizon
 compiles the very same files into the game when the bundle is staged.
 
-## Install mods like the launcher does
+## Install real mods
 
-A native mod is a `.hnmod`: a zip of `horizon-native.json` (id, version, game, the Horizon
-and horizon-mixins revisions it was built for) and its `mixins/<id>/` sources. Horizon's
-reader never runs anything, and neither does `tools/install.py`:
+Horizon's registry publishes mods in two shapes, and `tools/install.py` puts each where
+Horizon itself reads it from a game folder (`GAME` below: an instance's folder, the one
+holding `options.txt`):
+
+| the registry's file | where it goes | what happens |
+|---|---|---|
+| `native-mod` **`.hnmod`** | `GAME/horizon-native-mods/<id>.hnmod` | kept whole; the launcher unpacks and compiles it into a game of its own |
+| `mod` **content `.hmod`** (capabilities `registries` only) | `GAME/horizon-mods/<id>.hmod` | the game's own browser's folder; loaded with no rebuild |
+
+Either way `mod.<id>:true` goes into `GAME/horizon-mods.txt`, which is what turns a mod
+on for the launcher's build and for the game. Nothing in a mod is executed here:
 
 ```sh
-python3 tools/install.py fetch SOURCE mods/ slow_wear fast_trading
-python3 tools/install.py add target/bundles/example_mod-0.2.0.hnmod mods/
+python3 tools/install.py fetch https://horizon-rust.github.io/horizon-mods/index.json GAME zoom veinminer additional_lights
+python3 tools/install.py add target/bundles GAME          # the bundles this repo packages
+python3 tools/install.py add demo_mod-1.0.0.hnmod GAME
 python3 tools/install.py list https://horizon-rust.github.io/horizon-mods/index.json
-python3 tools/install.py info mods/
-python3 tools/install.py names mods/
+python3 tools/install.py info GAME                        # what is installed and on
+python3 tools/install.py names GAME
+python3 tools/install.py remove GAME zoom
 ```
 
-`SOURCE` is a registry index (a file or an https URL), a folder of `.hnmod` files, or one
-`.hnmod`. Only GitHub release and `dl.playhorizon.dev` URLs are downloaded; size and SHA-256
-come from the index and are checked before the file is opened. A bundle is unpacked into
-`mods/<id>/` and recorded in `mods/installed.json`, so thousands of bundles can sit side by
-side. A bundle this repository writes (`mixins/<id>/`, no `.hnmod` needed) wins over a
-downloaded one of the same id, exactly as the launcher prefers a local build.
+`SOURCE` is a registry index (a file or an https URL), a folder of `.hnmod`/`.hmod` files,
+or one file. Each downloaded file is checked against the index's size and SHA-256 before
+it is opened, and against Horizon's own reader rules (`horizon_mods::index::native::
+Bundle::read`: paths, entry counts, `.rs`/`.toml`/`data/` only, the id and revision
+agreement; `horizon_mods::manifest`: `deny_unknown_fields`, `api = "0.1"|"0.2"|"0.3"`,
+`capabilities` naming only `registries`). The author's minisign signature is not checked
+here — the launcher checks it — the file is pinned by the SHA-256 that is.
 
-**Nothing in a bundle is executed**: `install.py` refuses paths, entry counts and file kinds
-Horizon's own reader refuses (`.rs`/`.toml`, `data/`, a crate's README/LICENSE only), and
-checks the bundle's id and revisions against the manifest.
+Three files are **refused with the reason** rather than installed dead, because the game
+at the pinned revision cannot run them:
+
+- a `.hmod` that carries code (`capabilities` besides `registries`; `mod_registry::needs_port`),
+- a `.hmod` with a `[native]` table: the newer SDK/iOS source package, which the pinned
+  game reads no such table from and does not build,
+- anything with `mod.wasm` (WebAssembly mods do not run any more).
+
+The registry's own address is `https://horizon-rust.github.io/horizon-mods/index.json`;
+its source of truth is `horizon-rust/horizon-mods` (`mods/<id>.toml`). An index may be a
+*local* file for offline use: its `file` entries may then be `file://` addresses or paths,
+and the size and SHA-256 are still checked. A remote index only ever downloads from
+`github.com/<owner>/<repo>/releases/download/` or `dl.playhorizon.dev`.
 
 ## Build all of them into the client
 
@@ -62,16 +83,18 @@ cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
 
 Horizon stays on its existing branch: staging exports the committed pin with `git archive`,
 never checks it out. `tools/horizon.py` verifies the exported files' SHA-256 against
-`compatibility.json`, writes `.horizon-revision`, runs `plan`/`apply` of the pinned
-horizon-mixins over every bundle of `--mods` (default `mixins/`, and `mods/` for installed
-ones), and records every staged file's digest so an edited stage is rebuilt rather than
-trusted.
+`compatibility.json`, writes `.horizon-revision`, unpacks the game folder's
+`horizon-native-mods/*.hnmod` into `target/installed/<id>/` (as the launcher's
+`native_mods::installed_mods` does), runs `plan`/`apply` of the pinned horizon-mixins over
+every bundle of `--mods` (default `mixins/`), and records every staged file's digest so an
+edited staged file is rebuilt rather than trusted. A game folder's `.hnmod` files are all
+staged; the launcher itself skips the ones a player turned off in `horizon-mods.txt`.
 
 ```sh
-python3 tools/horizon.py stage --horizon ../horizon --mods mods/
-python3 tools/horizon.py check --horizon ../horizon --mods mods/   # cargo check --locked --offline
-python3 tools/horizon.py test  --horizon ../horizon --mods mods/   # the bundles' own tests
-python3 tools/horizon.py build --horizon ../horizon --mods mods/   # profile fast, the game binary
+python3 tools/horizon.py stage --horizon ../horizon --mods GAME
+python3 tools/horizon.py check --horizon ../horizon --mods GAME   # cargo check --locked --offline
+python3 tools/horizon.py test  --horizon ../horizon --mods GAME   # the bundles' own tests
+python3 tools/horizon.py build --horizon ../horizon --mods GAME   # profile fast, the game binary
 ```
 
 The compiled command is the launcher's (docs/native-mods.md, "Compile"): `cargo build
@@ -90,7 +113,8 @@ mixins/<id>/
   horizon-mixin.toml                [mod], [compatibility], [[module]], [[injection]], [[crate]]
   *.rs                              one helper per injection, and runtime.rs
   <crate>/Cargo.toml                a bundle crate's own package, when it needs one
-tools/install.py                   Provider-style fetch/add/list of `.hnmod` bundles
+tools/install.py                   Registry fetch → game folder, as the launcher and game install
+tools/test_install.py              Installs built fixtures and reads real files back; no network
 tools/horizon.py                   Export → plan → apply → check/build/test, all bundles at once
 tools/package.py                   Every bundle → target/bundles/<id>-<version>.hnmod
 tools/test_template.py             Tiny compiled fixture; no Horizon checkout/assets needed
@@ -143,6 +167,7 @@ To move to a newer Nightly, put its commit in `compatibility.json` and in every 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked --offline -- -D warnings
 cargo test --workspace --locked --offline
+python3 tools/test_install.py          # the installer's rules, no network needed
 python3 tools/test_template.py
 # With a Horizon Git clone containing the pin:
 python3 tools/test_stage.py --horizon ../horizon
@@ -154,9 +179,11 @@ The tiny fixture compiles every bundle against a stand-in game (the hook points 
 one crate target) and runs the shared runtime tests, without a Horizon checkout or assets.
 Wrong revisions and unknown hooks fail before anything is replaced. The Rust audit removes
 only the planned HEAD calls, helpers and modules, then compares the remaining AST with the
-pristine source; `test_stage.py` runs it on a real pinned export. CI runs the standalone
-checks and the tiny fixture; the full native build needs Horizon's crates cached on the
-runner. See [VALIDATION.md](VALIDATION.md).
+pristine source; `test_stage.py` runs it on a real pinned export. `test_install.py` needs
+neither: it builds each file it installs. CI runs the standalone checks, the installer's
+tests and the tiny fixture; the full native build needs Horizon's crates cached on the
+runner. See [VALIDATION.md](VALIDATION.md), which names which check was actually run and
+on which real files.
 
 Build/staging tooling is adapted from the MIT-licensed Veinminer port. This repository
 includes no Minecraft assets, game binaries or exported Horizon sources.
