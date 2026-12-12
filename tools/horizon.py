@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Export pinned sources, apply the template bundle and build a native Horizon."""
+"""Export pinned sources, apply mod bundles and build a native Horizon.
+
+`stage` exports Horizon's pinned commit, applies the bundles of `--mods`
+(default: this repository's `mixins/`) with the pinned horizon-mixins, and
+writes a staged workspace. `check`, `test` and `build` then run Cargo on that
+stage. Bundles installed from `.hnmod` files (`tools/install.py`) live in the
+same folder and are applied exactly like the ones written here.
+"""
 import argparse
 import contextlib
 import fcntl
@@ -18,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPAT = json.loads((ROOT / "compatibility.json").read_text())
 PIN = COMPAT["horizon_revision"]
 MIXINS = Path(os.environ.get("HORIZON_MIXINS", ROOT.parent / "horizon-mixins")).resolve()
+# The launcher's compile line (docs/native-mods.md, "Compile"): the game's own default
+# features and, while the revision still has it, the WebAssembly mods feature.
+CARGO = ["cargo", "--locked", "--offline", "-p", "horizon-client"]
 
 
 def digest(data):
@@ -28,7 +38,7 @@ def stage(horizon, stages):
     if not (horizon / ".git").exists():
         raise ValueError("--horizon must be a Git checkout (including a worktree)")
     subprocess.run(["git", "-C", str(horizon), "cat-file", "-e", PIN + "^{commit}"], check=True, capture_output=True)
-    inputs = {"revision": PIN.encode(), "export-schema": b"2"}
+    inputs = {"revision": PIN.encode(), "export-schema": b"3"}
     signature = digest(b"".join(k.encode() + b"\0" + value for k, value in sorted(inputs.items())))
     stages.mkdir(parents=True, exist_ok=True)
     out = stages / signature[:20]
@@ -75,21 +85,32 @@ def stage(horizon, stages):
     return out, True
 
 
-def mixin_stage(horizon, stages):
+def bundles(mods):
+    """Every bundle folder of `mods`, sorted by folder name."""
+    if not mods.is_dir():
+        raise ValueError(f"--mods is not a directory: {mods}")
+    found = sorted(p.parent for p in mods.glob("*/horizon-mixin.toml"))
+    if not found:
+        raise ValueError(f"no bundle in {mods}: add mixins/<id>/horizon-mixin.toml or install one")
+    return found
+
+
+def mixin_stage(horizon, stages, mods):
     revision = subprocess.check_output(["git", "-C", str(MIXINS), "rev-parse", "HEAD"], text=True).strip()
     if revision != COMPAT["horizon_mixins_revision"]:
         raise ValueError(f"horizon-mixins must be pinned at {COMPAT['horizon_mixins_revision']}, got {revision}")
     subprocess.run(["git", "-C", str(MIXINS), "diff", "--quiet", "HEAD", "--", "Cargo.toml", "Cargo.lock", "crates"], check=True)
+    applied = bundles(mods)
     original, _ = stage(horizon, stages / "original")
     subprocess.run(["cargo", "build", "--locked", "--offline", "--target-dir", str(MIXINS / "target"), "-p", "horizon-mixins-cli"], cwd=MIXINS, check=True, stdout=sys.stderr)
     cli = MIXINS / "target/debug/horizon-mixins"
     output = stages / "modded"
     plan = stages / "plan.json"
-    base = ["--workspace", str(original), "--mods", str(ROOT / "mixins")]
+    base = ["--workspace", str(original), "--mods", str(mods)]
     subprocess.run([str(cli), "plan", *base, "--out", str(plan)], check=True, capture_output=True, text=True)
-    applied = subprocess.run([str(cli), "apply", *base, "--out", str(output)], check=True, capture_output=True, text=True)
-    report = json.loads(applied.stdout)
-    return output, report["stage_changed"]
+    result = subprocess.run([str(cli), "apply", *base, "--out", str(output)], check=True, capture_output=True, text=True)
+    report = json.loads(result.stdout)
+    return output, report["stage_changed"], [p.name for p in applied]
 
 
 @contextlib.contextmanager
@@ -104,30 +125,42 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["stage", "check", "build", "test"])
     parser.add_argument("--horizon", type=Path, default=ROOT.parent / "horizon")
+    parser.add_argument("--mods", type=Path, default=ROOT / "mixins",
+                        help="folder of bundles to apply (default: this repository's mixins/)")
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target/horizon-cargo")
+    parser.add_argument("--test-filter", default=None,
+                        help="test name filter (default: every bundle's module tests)")
     args = parser.parse_args()
     horizon = args.horizon.resolve()
     target = args.target_dir.resolve()
+    mods = args.mods.resolve()
     if target.is_relative_to(horizon):
         parser.error("Cargo target must be outside the original Horizon checkout")
     started = time.monotonic()
     with lock(ROOT / "target/stage.lock"):
-        output, changed = mixin_stage(horizon, ROOT / "target/mixins")
+        output, changed, names = mixin_stage(horizon, ROOT / "target/mixins", mods)
         if target.is_relative_to(output) or output.is_relative_to(target):
             parser.error("Cargo target and generated source stage must be separate")
-        report = {"stage": str(output), "stage_changed": changed,
-                  "horizon_revision": PIN, "staging_seconds": time.monotonic()-started}
+        report = {"stage": str(output), "stage_changed": changed, "mods": names,
+                  "horizon_revision": PIN, "staging_seconds": time.monotonic() - started}
         if args.action != "stage":
-            command = ["cargo", args.action, "--locked", "--offline", "-p", "horizon-client",
-                       "--bin", "horizon-client", "--no-default-features", "--target-dir", str(target)]
+            command = [CARGO[0], args.action, *CARGO[1:], "--target-dir", str(target)]
+            # The launcher passes the WebAssembly mods feature while a revision still has it
+            # (this Nightly does not); the native build itself needs no feature.
+            features = (output / "crates/horizon-client/Cargo.toml").read_text()
+            if "\nmods = [" in features:
+                command.extend(["--features", "horizon-client/mods"])
             if args.action == "build":
-                command.extend(["--profile", "fast"])
+                command.extend(["--profile", "fast", "--bin", "horizon-client"])
             if args.action == "test":
-                command.extend(["game::example_mod::tests", "--", "--nocapture"])
+                # The game crate's library carries each bundle's module tests.
+                command.extend(["--lib"])
+                if args.test_filter:
+                    command.extend([args.test_filter, "--", "--nocapture"])
             with lock(target.parent / (target.name + ".mod-template.lock")):
                 run_start = time.monotonic()
                 result = subprocess.run(command, cwd=output, capture_output=True, text=True)
-            report.update(cargo_seconds=time.monotonic()-run_start, cargo_command=command,
+            report.update(cargo_seconds=time.monotonic() - run_start, cargo_command=command,
                           cargo_exit=result.returncode)
             log = ROOT / "target" / f"horizon-{args.action}.log"
             log.write_text(result.stdout + result.stderr)

@@ -1,33 +1,53 @@
 # Horizon native mod template
 
-A minimal **horizon-mixins** mod template based on
-[Horizon Veinminer](https://github.com/levzzz5154/horizon-veinminer).
-It declares one HEAD hook that logs a block-break attempt, then lets Horizon's
-original method run unchanged. Runtime logic lives in one Rust file that also
-builds as a standalone testable Cargo library.
+A **horizon-mixins** bundle template that works the way
+[Horizon Pocket Edition for iOS](https://github.com/vetcuongje-boop/horizon-pocket-edition-ios)
+does: a `.hnmod` is fetched from a registry index (size and SHA-256 checked), several
+bundles live side by side, and they are all staged onto one pinned Horizon commit and
+compiled into its client. The Catalog → Build flow of that repository is the model here:
+`compatibility.json` pins the exact Horizon and horizon-mixins revisions, every mod names
+the same ones, and the build applies them one after the other.
 
-This is the native source-mixin path: it builds a custom Horizon executable.
-For content mods (data only, `.hmod`), use Horizon's `cargo horizon-mod new`
-instead. This template does not install into a running game or the launcher's
-ordinary `.hmod` folder.
+Two bundles are in this template:
 
-## Start a mod
+- `mixins/example_mod/`: one HEAD hook before `Game::break_block`, the smallest bundle there is.
+- `mixins/e4mc/`: e4mc (share a world over the relay), with five named hooks, its own crate
+  (`tunnel`, a blocking WebSocket client on the locked tungstenite/rustls) and settings pages.
 
-Use GitHub's **Use this template → Create a new repository**, then clone your
-new repository. Requirements: Linux, Rust 1.95.0, Python 3.12+, Git and Cargo.
-The staging script uses Linux file locks; Windows/macOS are not validated.
+Both bundle sources are also plain Rust: `mixins/<id>/runtime.rs` is compiled by the
+repository's own `[lib]` and by Horizon once the bundle is staged, so its tests run in both.
+
+## Install mods like the launcher does
+
+A native mod is a `.hnmod`: a zip of `horizon-native.json` (id, version, game, the Horizon
+and horizon-mixins revisions it was built for) and its `mixins/<id>/` sources. Horizon's
+reader never runs anything, and neither does `tools/install.py`:
 
 ```sh
-cargo fetch --locked
-cargo test --workspace --locked --offline
+python3 tools/install.py fetch SOURCE mods/ e4mc fast_trading
+python3 tools/install.py add target/bundles/example_mod-0.2.0.hnmod mods/
+python3 tools/install.py list https://horizon-rust.github.io/horizon-mods/index.json
+python3 tools/install.py info mods/
+python3 tools/install.py names mods/
 ```
 
-The exact compatible revisions are in [compatibility.json](compatibility.json):
+`SOURCE` is a registry index (a file or an https URL), a folder of `.hnmod` files, or one
+`.hnmod`. Only GitHub release and `dl.playhorizon.dev` URLs are downloaded; size and SHA-256
+come from the index and are checked before the file is opened. A bundle is unpacked into
+`mods/<id>/` and recorded in `mods/installed.json`, so thousands of bundles can sit side by
+side. A bundle this repository writes (`mixins/<id>/`, no `.hnmod` needed) wins over a
+downloaded one of the same id, exactly as the launcher prefers a local build.
 
-- Horizon: `ba6344a59cb9e755b730dcf02285fc0d33b97d3c` (Nightly 2026-10-30).
-- Horizon Mixins: `d9c83d7` (0.6.0, plan schema 6).
+**Nothing in a bundle is executed**: `install.py` refuses paths, entry counts and file kinds
+Horizon's own reader refuses (`.rs`/`.toml`, `data/`, a crate's README/LICENSE only), and
+checks the bundle's id and revisions against the manifest.
 
-Clone the tools beside your mod if you do not already have suitable checkouts:
+## Build all of them into the client
+
+The pin is Horizon `fdc87aec` (Nightly `nightly-source/2026-11-08-fdc87ae`, native hooks API
+411) with horizon-mixins `5a64af9` (0.6.0, plan schema 6); see
+[compatibility.json](compatibility.json). Clone the tool beside the mod, at the exact pinned
+revision:
 
 ```sh
 git clone https://github.com/horizon-rust/horizon ../horizon
@@ -36,115 +56,82 @@ git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(op
 cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
 ```
 
-Horizon can stay on its existing branch: staging exports the committed pin with
-`git archive` and never checks out or edits the original source. Its Git history
-must contain the pinned commit. A shallow clone may need a fetch first.
-The Mixins checkout must be at the exact recorded revision with clean tracked
-engine sources. For an existing development checkout at another revision, use
-a separate clone/worktree and set `HORIZON_MIXINS=/path/to/pinned/horizon-mixins`.
+Horizon stays on its existing branch: staging exports the committed pin with `git archive`,
+never checks it out. `tools/horizon.py` verifies the exported files' SHA-256 against
+`compatibility.json`, writes `.horizon-revision`, runs `plan`/`apply` of the pinned
+horizon-mixins over every bundle of `--mods` (default `mixins/`, and `mods/` for installed
+ones), and records every staged file's digest so an edited stage is rebuilt rather than
+trusted.
 
-## Layout and customization
+```sh
+python3 tools/horizon.py stage --horizon ../horizon --mods mods/
+python3 tools/horizon.py check --horizon ../horizon --mods mods/   # cargo check --locked --offline
+python3 tools/horizon.py test  --horizon ../horizon --mods mods/   # the bundles' own tests
+python3 tools/horizon.py build --horizon ../horizon --mods mods/   # profile fast, the game binary
+```
+
+The compiled command is the launcher's (docs/native-mods.md, "Compile"): `cargo build
+--locked --profile fast -p horizon-client`, with `--features horizon-client/mods` added only
+while the revision still has that feature. Raw logs are `target/horizon-*.log`; `--target-dir`
+puts Cargo's output elsewhere. Build with every bundle of a player's build together: they all
+name the same Horizon and horizon-mixins revisions, and the launcher refuses a mix that does
+not.
+
+## Write a bundle
 
 ```text
 Cargo.toml                         Standalone runtime library + source audit workspace
 compatibility.json                 Exact upstream/tool revisions and source hashes
-mixins/example_mod/
-  horizon-mixin.toml                Module and HEAD declaration
-  break.rs                         Small typed hook adapter
-  runtime.rs                       Runtime implementation and unit tests (single source)
-tools/horizon.py                   Export → plan → apply → check/build/test
+mixins/<id>/
+  horizon-mixin.toml                [mod], [compatibility], [[module]], [[injection]], [[crate]]
+  *.rs                              one helper per injection, and runtime.rs
+  <crate>/Cargo.toml                a bundle crate's own package, when it needs one
+tools/install.py                   Provider-style fetch/add/list of `.hnmod` bundles
+tools/horizon.py                   Export → plan → apply → check/build/test, all bundles at once
+tools/package.py                   Every bundle → target/bundles/<id>-<version>.hnmod
 tools/test_template.py             Tiny compiled fixture; no Horizon checkout/assets needed
 tools/test_stage.py                Real pinned source audit and repeatability test
-tools/audit/                      Rust AST comparison against the pristine export
+tools/audit/                       Rust AST comparison against the pristine export
 ```
 
-To rename the example:
+Copy `mixins/example_mod/` to `mixins/<your_id>/` (lowercase letters, digits and `_`; the
+registry finds a bundle by its folder), then:
 
-1. Change Cargo package name/description and the manifest's mod ID/version.
-2. Rename `mixins/example_mod/` and update the Cargo `[lib].path`.
-3. Change the manifest module name `example_mod` and its reference in `break.rs`.
-4. Change the runtime log prefix, unit-test expectation and the native test filter
-   `game::example_mod::tests` in `tools/horizon.py`.
-5. Run `cargo generate-lockfile --offline` after renaming the Cargo package and
-   run the checks below.
+1. `[mod] id`/`version` name it; `[compatibility] horizon_revision` is the pin.
+2. Name a hook from Horizon's `native-hooks.json` (`hook = "..."`, `hook_version = 1`) or an
+   exact target (`target = "horizon_client::game::Game<'_>::..."`).
+3. Write one private helper function per injection with one binding per parameter; the
+   manifest's `bindings` say which argument each gets (`&mut *self`, `player`, ...).
+4. Put pure logic in `runtime.rs`: it is the `[[module]]` injected as `crate::game::<name>`
+   and the repository's own `[lib]`. No inner `//!` attributes, external `mod` files or
+   `include!`; ordinary comments and inline modules are fine.
+5. A bundle that needs its own code calls it `crate::<mod>, <crate's package>` in a helper
+   (`e4mc_tunnel::share(..)` in `mixins/e4mc/`); the crate's dependencies must already be in
+   Horizon's `Cargo.lock` (docs/native-mods.md, "The mod's crate").
 
-Add behavior to `runtime.rs`, then expose it through small typed helpers and
-TOML declarations. No payload generation is necessary: Cargo and the injected
-module read the same file. Module payloads cannot use inner file attributes
-(including `//!` comments), external `mod` files or `include!`; use ordinary
-comments and inline modules. Hooks compile in their target's crate/module, so
-native-specific imports can be placed in the helper. To keep runtime tests
-standalone, use ordinary Rust types or a small host interface there.
+`[[crate]]` takes registry dependencies only, in Horizon's lock: tungstenite 0.30, rustls
+0.23, serde_json, sha1 0.10, base64, rand 0.10 and the like. A feature that would pull a
+crate the lock lacks fails staging (`E_CRATE_DEPENDENCY`) or `cargo fetch --locked` — that is
+why `mixins/e4mc/tunnel` writes the WebSocket upgrade itself instead of using tungstenite's
+`handshake` feature (http/httparse/sha1 0.11 are not locked).
 
-This example passes only `pos`. To access the native game, declare an explicit
-helper binding for `&mut crate::game::Game<'_>` with value `&mut *self`, as
-Veinminer does. Existing crate dependencies/privacy/borrowing remain enforced;
-Cargo dependencies from this template are not automatically injected into Horizon.
-See [Mixin contracts](https://github.com/horizon-rust/horizon-mixins/blob/main/README.md)
-and [effects/state](https://github.com/horizon-rust/horizon-mixins/blob/main/docs/effects-and-state.md)
-for cancellation, captures, value changes, bridges and state.
-
-## Stage, compile and run
+## Package and publish
 
 ```sh
-python3 tools/horizon.py stage --horizon ../horizon
+python3 tools/package.py                 # every bundle, into target/bundles/
+python3 tools/package.py --mod e4mc      # one of them
 ```
 
-This prints the generated stage path. It uses only committed pinned sources,
-records original hashes, runs the real Mixins `plan`/`apply` CLI, and preserves
-unchanged bytes/mtimes on repeated runs. The original checkout and player data
-stay untouched. The plan is saved at `target/mixins/plan.json`.
+Each file is byte-for-byte reproducible (`horizon-native.json` with the schema, id, version,
+game and both revisions, then `mixins/<id>/`), and the command prints its size and SHA-256
+for a registry entry. Submit it to [horizon-mods](https://github.com/horizon-rust/horizon-mods)
+as a `native-mod`; a maintainer reads the source before it is listed, and the launcher
+compiles it with its own Rust on the pinned commit.
 
-If Horizon dependencies are not cached, fetch the staged lockfile once:
-
-```sh
-cargo fetch --locked --manifest-path target/mixins/modded/Cargo.toml
-python3 tools/horizon.py check --horizon ../horizon
-python3 tools/horizon.py test --horizon ../horizon
-python3 tools/horizon.py build --horizon ../horizon
-```
-
-`check` checks the actual client binary. `test` compiles it and runs the embedded
-runtime test module. `build` uses Horizon's `fast` profile and
-`--no-default-features` (audio/controllers disabled), and prints its binary path.
-These commands use offline, locked builds; raw logs are in `target/horizon-*.log`.
-`--target-dir PATH` selects a reusable external Cargo target directory.
-
-Launch the built client with your own **prepared resources for the pinned
-Horizon version**, and explicitly pass their path:
-
-```sh
-./target/horizon-cargo/fast/horizon-client --resources /absolute/path/to/prepared/resources
-```
-
-Prepare those resources using the compatible Horizon launcher or
-`horizon-prepare --prepare`; game resources are not supplied by this repository.
-Use the binary's `--help` for world/server arguments. Breaking a block should
-print `[example_mod] Breaking block at ...` to the host's stderr. The HEAD log
-reports attempts, including attempts the original game later rejects.
-Compilation tests do not establish interactive gameplay/resource compatibility.
-
-## Pin to a Nightly, package, publish
-
-A native mod builds on one exact Horizon commit, and every mod of a player's build must pin the same one, so
-pin a **Nightly**: its release notes name the commit, and the tag `nightly-source/<date>-<short>` keeps that
-commit's source downloadable after the Nightly is replaced. This template pins Nightly 2026-10-30
-(`ba6344a`). The launcher also builds every mod of a build with one horizon-mixins revision, the one
-they all name (`horizon_mixins_revision`), so keep it the same as the other mods your players combine yours with.
-To move to a newer Nightly:
-
-1. Put its commit in `compatibility.json` (`horizon_revision`) and in the manifest's
-   `[compatibility] horizon_revision`.
-2. Update `source_sha256` for each target file (`git -C ../horizon show <commit>:<path> | sha256sum`).
-3. Run the checks below. When a target moved (the game is being split into crates), `plan` names the
-   missing function: find its new path in that commit and fix `target` in the manifest.
-
-Then `python3 tools/package.py` writes `target/<id>-<version>.hnmod`: `horizon-native.json` plus your
-`mixins/<id>/` sources, byte-for-byte reproducible. Submit it to
-[horizon-mods](https://github.com/horizon-rust/horizon-mods) as a `native-mod`. A maintainer reads the
-source before it is listed, and the Horizon launcher compiles it with its own Rust on the pinned commit, in
-an instance of its own. The mod id must be lowercase letters, digits and `_` (the registry's rule), and
-the bundle folder is named after it.
+To move to a newer Nightly, put its commit in `compatibility.json` and in every bundle's
+`[compatibility] horizon_revision`, update `source_sha256` (`git -C ../horizon show
+<commit>:<path> | sha256sum`), and run the checks below. When a hook moved, `plan` names it
+(`E_TARGET_NOT_FOUND`); fix the target or hook name in that bundle.
 
 ## Validation
 
@@ -156,18 +143,18 @@ python3 tools/test_template.py
 # With a Horizon Git clone containing the pin:
 python3 tools/test_stage.py --horizon ../horizon
 python3 tools/horizon.py check --horizon ../horizon
-python3 tools/horizon.py test --horizon ../horizon
+python3 tools/horizon.py test  --horizon ../horizon
 ```
 
-The tiny fixture compiles the actual bundle, checks the original body executes
-once with its result preserved, runs the shared runtime unit test, and verifies
-repeated source bytes/mtimes. Wrong revisions and missing targets fail before
-replacing the stage. The Rust audit checks the exact generated HEAD/helper and
-module, removes only those planned additions, then compares the remaining AST
-with pristine source. The same audit runs on a complete pinned Horizon export.
-CI runs the standalone checks and tiny fixture; the full native checks require
-the larger cached Horizon dependency set. See [VALIDATION.md](VALIDATION.md).
+The tiny fixture compiles every bundle against a stand-in game (the hook points and helpers,
+one crate target) and runs the shared runtime tests, without a Horizon checkout or assets.
+Wrong revisions and unknown hooks fail before anything is replaced. The Rust audit removes
+only the planned HEAD calls, helpers and modules, then compares the remaining AST with the
+pristine source; `test_stage.py` runs it on a real pinned export. CI runs the standalone
+checks and the tiny fixture; the full native build needs Horizon's crates cached on the
+runner. See [VALIDATION.md](VALIDATION.md).
 
-Build/staging tooling is adapted from the MIT-licensed Veinminer port. This
-repository includes no Veinminer gameplay, Minecraft assets, game binaries or
-exported Horizon sources. License: [MIT](LICENSE).
+Build/staging tooling is adapted from the MIT-licensed Veinminer port; the e4mc bundle is a
+port of [TheMade4/e4mc](https://github.com/TheMade4/e4mc) (MIT). This repository includes no
+gameplay, Minecraft assets, game binaries or exported Horizon sources.
+License: [MIT](LICENSE).

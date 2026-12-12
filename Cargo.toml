@@ -1,15 +1,7 @@
-[package]
-name = "horizon-example-mod"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.95"
-license = "MIT"
-description = "A minimal native Horizon Mixins mod"
-
-[lib]
-# This exact source is also injected as a same-crate module by horizon-mixins.
-path = "mixins/example_mod/runtime.rs"
-
 [workspace]
-members = ["tools/audit"]
+members = ["crates/runtime-tests", "tools/audit"]
 resolver = "2"
+
+# Each bundle's `runtime.rs` is a plain module: the game compiles it into `crate::game::<id>`
+# and `crates/runtime-tests` compiles the same file on its own, so its tests run here.
+# `tools/audit` compares a staged game against the pristine export.

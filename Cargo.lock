@@ -3,8 +3,8 @@
 version = 4
 
 [[package]]
-name = "horizon-example-mod"
-version = "0.1.0"
+name = "horizon-mod-runtime-tests"
+version = "0.2.0"
 
 [[package]]
 name = "itoa"

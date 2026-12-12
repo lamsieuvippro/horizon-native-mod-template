@@ -1,0 +1,11 @@
+[package]
+name = "horizon-mod-runtime-tests"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+description = "The bundles' runtime files, compiled as modules so their tests run on their own"
+
+[lib]
+path = "src/lib.rs"

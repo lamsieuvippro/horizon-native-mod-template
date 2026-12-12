@@ -1,33 +1,80 @@
 [mod]
 id = "e4mc"
-version = "0.1.0"
+version = "0.2.0"
+priority = 100
 
+# The Nightly this repository stages: the hook names below are its native-hooks.json.
 [compatibility]
-horizon_revision = "ba6344a59cb9e755b730dcf02285fc0d33b97d3c"
+horizon_revision = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
 
+# Pure logic, also the standalone Cargo library (`Cargo.toml`'s [lib]).
 [[module]]
 id = "runtime"
 file = "crates/horizon-client/src/game.rs"
 name = "e4mc"
 source = "runtime.rs"
 
-[[crate]]
-id = "tunnel"
-path = "tunnel"
-
-# Hook names are guesses from native-mods.md; if the build says E_HOOK_UNKNOWN
-# it lists the real names, so only fix `hook` here.
+# A LAN host asks for a public address in Options > Mods and reads it in the chat.
 [[injection]]
-id = "server-tick"
-hook = "server_tick"
+id = "mods"
+hook = "mods"
 hook_version = 1
 kind = "HEAD"
-helper = "tick.rs"
-bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }]
+helper = "list.rs"
+bindings = [
+  { name = "mods", ty = "&mut Vec<crate::mod_api::NativeMod>", value = "&mut *mods" },
+]
 
+[[injection]]
+id = "settings"
+hook = "settings"
+hook_version = 1
+kind = "HEAD"
+helper = "settings.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
+]
+
+[[injection]]
+id = "settings-click"
+hook = "settings_click"
+hook_version = 1
+kind = "HEAD"
+helper = "settings_click.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "button", ty = "usize", value = "button" },
+]
+
+# A player joins: the address goes to them in the chat, once per domain (`native_tell`).
+[[injection]]
+id = "player-logged-in"
+hook = "player_logged_in"
+hook_version = 1
+kind = "HEAD"
+helper = "join.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "player", ty = "u128", value = "player" },
+]
+
+# The server begins an orderly stop: close the tunnel and forget the domain.
 [[injection]]
 id = "server-stopping"
 hook = "server_stopping"
 hook_version = 1
 kind = "HEAD"
 helper = "stop.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+# The tunnel client: a crate of its own, with registry dependencies only (tungstenite,
+# serde_json, rand, sha1, rustls, webpki-roots: every one is in the pinned Cargo.lock, and
+# tungstenite's `handshake` feature is off because http/httparse/sha1 0.11 are not).
+[[crate]]
+id = "tunnel"
+path = "tunnel"
