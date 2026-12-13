@@ -128,7 +128,8 @@ jobs:
                 || echo "::error::some mods were refused: see the report above"
               after=$(count)
               if [ "$after" -le "$before" ]; then
-                echo "::error::none of the requested mods was installed ($MODS): ${MODS:-} is not in the registry's index for $GAME"
+                game_version=$(python3 -c 'import json; print(json.load(open("compatibility.json")).get("game_version", "?"))')
+                echo "::error::none of the requested mods was installed ($MODS): the index has nothing for this game ($game_version) under those ids"
                 exit 1
               fi
             else
