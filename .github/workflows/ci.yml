@@ -32,6 +32,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: "The workflow itself: YAML, steps, and sh -n over every run block"
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tools/check_ci.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
       - name: Check out pinned mixin transformer
@@ -74,7 +78,7 @@ jobs:
           git clone https://github.com/horizon-rust/horizon-mixins ../horizon-mixins
           git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_mixins_revision"])')"
           cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
-      - name: The mods to build in: this repository's, the game folder's, else the registry's
+      - name: "The mods to build in: this repository's, the game folder's, else the registry's"
         env:
           MODS: ${{ inputs.mods }}
           GAME: ${{ inputs.game }}
@@ -101,7 +105,7 @@ jobs:
               || echo "::warning::some mods were refused: see the report above"
           fi
           echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
-      - name: Every bundle against the pin: revisions, modules, hooks (nothing compiled)
+      - name: "Every bundle against the pin: revisions, modules, hooks (nothing compiled)"
         run: python3 tools/check_bundle.py --horizon ../horizon --mods "$game"
       - name: Stage the mods onto the pinned source (the reference repo's native_stage step)
         run: |
