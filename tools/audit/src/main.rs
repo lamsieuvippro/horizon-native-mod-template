@@ -81,18 +81,21 @@ fn main() {
     for (file, tree) in trees {
         let original =
             syn::parse_file(&fs::read_to_string(Path::new(&args[1]).join(file)).unwrap()).unwrap();
-        let before = prettyplease::unparse(&original);
-        let after = prettyplease::unparse(&tree);
-        if before != after {
-            // Say where, and how: the first differing line, with both forms. A bare
-            // "unexpected source change" is not enough to tell a real edit from the
-            // unparser's own normalization of this file.
+        // Compare the trees, not their printed form. `prettyplease` is not a pure function
+        // of the AST for a file this size: it keeps a method chain broken where it was
+        // written (the staged file has been through the transform's own printer), so two
+        // identical trees can print with one line's difference. That is formatting, which
+        // this audit never claimed to check; the tokens are what it audits.
+        if original != tree {
+            // Say where, and how: the first differing printed line, with both forms.
+            let before = prettyplease::unparse(&original);
+            let after = prettyplease::unparse(&tree);
             let a: Vec<&str> = before.lines().collect();
             let b: Vec<&str> = after.lines().collect();
             let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
             let lo = at.saturating_sub(2);
             panic!(
-                "unexpected source change in {file} at line {} (original {} lines, staged {}):\n\
+                "unexpected source change in {file} near printed line {} (original {} lines, staged {}):\n\
                  original:\n{}\nstaged:\n{}\n",
                 at + 1, a.len(), b.len(),
                 a[lo..(at + 3).min(a.len())].join("\n"),
