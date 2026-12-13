@@ -138,6 +138,19 @@ jobs:
           fi
           python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print("::notice::staged with", ", ".join(r["mods"]))' \
             "$RUNNER_TEMP/horizon-stage.json"
+      - name: "Staging twice gives the same bytes: audit, and the checkout untouched"
+        run: |
+          set +e
+          python3 tools/test_stage.py --horizon ../horizon \
+            > "$RUNNER_TEMP/test-stage.json" 2> "$RUNNER_TEMP/test-stage.err"
+          code=$?
+          cat "$RUNNER_TEMP/test-stage.err" >&2
+          cat "$RUNNER_TEMP/test-stage.json"
+          if [ "$code" -ne 0 ]; then
+            python3 tools/annotate_log.py "$RUNNER_TEMP/test-stage.err" \
+              || tail -n 25 "$RUNNER_TEMP/test-stage.err"
+            exit "$code"
+          fi
       - name: Keep what was staged, as ios.yml keeps staged-source
         run: |
           mkdir -p "$RUNNER_TEMP/kept"
