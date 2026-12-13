@@ -79,8 +79,13 @@ fn main() {
         );
     }
     for (file, tree) in trees {
-        let original =
+        let printed =
             syn::parse_file(&fs::read_to_string(Path::new(&args[1]).join(file)).unwrap()).unwrap();
+        // The transform reprints every file it changes, and that printer wraps a long
+        // closure body in a block (`|s| s.moved(x)` prints as `|s| { s.moved(x) }`): a
+        // different AST for the same program. Normalizing the original through the same
+        // printer settles that; a real edit still survives the normalization.
+        let original = syn::parse_file(&prettyplease::unparse(&printed)).unwrap();
         assert!(
             prettyplease::unparse(&original) == prettyplease::unparse(&tree),
             "unexpected source change in {file}"
