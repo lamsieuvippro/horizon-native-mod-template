@@ -106,16 +106,31 @@ jobs:
           python3 tools/install.py add target/bundles "$RUNNER_TEMP/game" >/dev/null
           if [ -n "${GAME:-}" ]; then
             [ -d "$GAME" ] || { echo "::error::$GAME is not a folder"; exit 1; }
+            # A dispatch that names a folder means that folder: a valid path with nothing
+            # installable in it is an error, not a run that quietly built something else.
             python3 tools/install.py add "$GAME/horizon-native-mods" "$RUNNER_TEMP/game" >/dev/null \
-              || echo "::warning::$GAME holds no .hnmod to carry over"
+              || { echo "::error::$GAME holds no horizon-native-mods/*.hnmod to stage"; exit 1; }
           fi
           if [ -n "${MODS:-}" ]; then
             # The registry's index, the game's own address; a dispatch that cannot reach it
             # still stages this repository's bundles.
             if curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json \
                  -o "$RUNNER_TEMP/index.json"; then
+              # Every id asked for must end up staged. A single wrong id would otherwise
+              # leave a green run that built something other than what was requested.
+              # `info` prints one JSON object of installed ids; `names` prints one line.
+              count() {
+                python3 tools/install.py info "$RUNNER_TEMP/game" \
+                  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+              }
+              before=$(count)
               python3 tools/install.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/game" ${MODS//,/ } \
-                || echo "::warning::some mods were refused: see the report above"
+                || echo "::error::some mods were refused: see the report above"
+              after=$(count)
+              if [ "$after" -le "$before" ]; then
+                echo "::error::none of the requested mods was installed ($MODS): ${MODS:-} is not in the registry's index for $GAME"
+                exit 1
+              fi
             else
               echo "::warning::no registry index reachable: staging this repository's bundles only"
             fi
