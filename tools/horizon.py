@@ -63,7 +63,17 @@ def stage(horizon, stages):
         try:
             with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
                 for member in archive:
-                    archive.extract(member, temporary, filter="data")
+                    # `filter="data"` (Python 3.12) refuses hard links, and paths that leave
+                    # the tree; 3.11 has no such argument, so those two rules apply here. A
+                    # *symbolic* link is extracted and materialized below (the pinned commit
+                    # has one, CLAUDE.md -> AGENTS.md), as the mixin CLI's source snapshot
+                    # needs no links.
+                    if hasattr(tarfile, "data_filter"):
+                        archive.extract(member, temporary, filter="data")
+                    else:
+                        if member.islnk() or member.name.startswith("/") or ".." in Path(member.name).parts:
+                            raise ValueError(f"unsafe archive member: {member.name}")
+                        archive.extract(member, temporary)
         finally:
             process.stdout.close()
             code = process.wait()

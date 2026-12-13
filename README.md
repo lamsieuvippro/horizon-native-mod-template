@@ -128,6 +128,29 @@ puts Cargo's output elsewhere. Build with every bundle of a player's build toget
 name the same Horizon and horizon-mixins revisions, and the launcher refuses a mix that does
 not.
 
+## Build it in CI, the way the reference repository does
+
+`.github/workflows/ci.yml` follows the reference iOS repository's `ios.yml`: the pinned
+source, the mods fetched and checked, `horizon-mixins apply`, and **what was staged kept as
+an artifact** (`staged-source`, with `stage.json` and the file count), before any build that
+could fail. A dispatch names the mods:
+
+```sh
+gh workflow run ci.yml -f mods="zoomify slow_wear"      # registry ids → a game folder → staged
+gh workflow run ci.yml -f game=my-instance              # a game folder's installed .hnmod files
+```
+
+With no `mods`, it stages this repository's `mixins/`. The registry index is fetched at its
+own address; a dispatch that cannot reach it says so and fetches nothing. The `check`/`test`
+steps after the staging need Horizon's locked crates and are allowed to fail without failing
+the run — the staging is not.
+
+Against the reference repository's `ios.yml`, two things are deliberately different: the
+staging target is **Horizon** (a desktop game built from the pinned source), not the iOS
+app; and the mods are fetched into a game folder with `tools/install.py` and staged from
+there, rather than into `native/bundles/<id>/`. The steps, the pin, the checks and the kept
+artifact correspond one to one.
+
 ## Does a real bundle stage on this pin?
 
 A registry bundle builds here only if it names this repository's pin. `check_bundle.py`

@@ -1,11 +1,31 @@
 name: Native mod template
+# Modelled on the reference iOS repository's `.github/workflows/ios.yml`:
+# fetch the native mods from the registry (checked against the index), stage them onto
+# the pinned source with the pinned horizon-mixins, and keep what was staged as an
+# artifact (its `staged-source`), whether or not the build after it can run.
+#
+# Dispatch it with the mods to build in, by id from a game folder's `horizon-native-mods/`
+# (`tools/install.py`), from the registry's `.hnmod`s, or from this repository's `mixins/`:
+#   gh workflow run ci.yml -f mods="zoomify slow_wear"
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      mods:
+        description: "Native mods to build in (ids, spaces or commas)"
+        type: string
+        default: ""
+      game:
+        description: "A game folder's mods to build in (a path in the checkout, or empty)"
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
   fixture:
+    # No Horizon checkout and no Cargo cache needed: the installer, the packager, the
+    # bundle checks and the compiled stand-in fixture.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,10 +50,11 @@ jobs:
       - run: python3 tools/test_install.py
       - run: python3 tools/test_template.py
   native:
-    # The full check: the pinned source, every bundle staged with the pinned horizon-mixins,
-    # then the game's own Cargo. It needs Horizon's locked crates, which this job caches.
+    # The full staging, as the reference repository's ios.yml does it before it builds the
+    # app: the pinned source, the mods fetched and checked, applied with the pinned
+    # horizon-mixins, the result kept. The build after it needs Horizon's crates, which this
+    # job caches; it is allowed to fail without failing the run, the staging is not.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,9 +74,65 @@ jobs:
           git clone https://github.com/horizon-rust/horizon-mixins ../horizon-mixins
           git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_mixins_revision"])')"
           cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
-      - name: Every bundle against the pin: revisions, modules, hooks (nothing compiled)
-        run: python3 tools/check_bundle.py --horizon ../horizon --mods target/bundles
-      - name: Stage, check and test every bundle on the pinned source
+      - name: The mods to build in: this repository's, the game folder's, else the registry's
+        env:
+          MODS: ${{ inputs.mods }}
+          GAME: ${{ inputs.game }}
         run: |
-          python3 tools/horizon.py check --horizon ../horizon --target-dir ../horizon-target
-          python3 tools/horizon.py test --horizon ../horizon --target-dir ../horizon-target
+          set -euo pipefail
+          # A game folder already holds checked `.hnmod` files (`tools/install.py`).
+          if [ -n "${GAME:-}" ] && compgen -G "$GAME/horizon-native-mods/*.hnmod" >/dev/null; then
+            cp -r "$GAME" "$RUNNER_TEMP/game"
+            echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [ -z "${MODS:-}" ]; then
+            echo "game=target/bundles" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # The registry's index, the game's own address; a dispatch that cannot reach it
+          # still builds this repository's bundles.
+          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json \
+            -o "$RUNNER_TEMP/index.json" || echo "::warning::no registry index reachable: fetching nothing"
+          mkdir -p "$RUNNER_TEMP/game"
+          ids=${MODS//,/ }
+          if [ -f "$RUNNER_TEMP/index.json" ]; then
+            python3 tools/install.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/game" $ids \
+              || echo "::warning::some mods were refused: see the report above"
+          fi
+          echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
+      - name: Every bundle against the pin: revisions, modules, hooks (nothing compiled)
+        run: python3 tools/check_bundle.py --horizon ../horizon --mods "$game"
+      - name: Stage the mods onto the pinned source (the reference repo's native_stage step)
+        run: |
+          python3 tools/horizon.py stage --horizon ../horizon --mods "$game" \
+            | tee "$RUNNER_TEMP/horizon-stage.json"
+          python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print("::notice::staged with", ", ".join(r["mods"]))' \
+            "$RUNNER_TEMP/horizon-stage.json"
+      - name: Keep what was staged, as ios.yml keeps staged-source
+        run: |
+          mkdir -p "$RUNNER_TEMP/kept"
+          stage=$(python3 -c 'import json;print(json.load(open("'"$RUNNER_TEMP"'/horizon-stage.json"))["stage"])')
+          cp "$RUNNER_TEMP/horizon-stage.json" "$RUNNER_TEMP/kept/stage.json"
+          echo "$stage" > "$RUNNER_TEMP/kept/stage-path.txt"
+          ( cd "$stage" && find . -type f | wc -l ) > "$RUNNER_TEMP/kept/file-count.txt"
+          tar -C "$stage" --exclude=./.git -czf "$RUNNER_TEMP/kept/staged-source.tar.gz" .
+          ls -l "$RUNNER_TEMP/kept"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-source
+          path: ${{ runner.temp }}/kept/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Build, check and test the staged source (needs Horizon's crates)
+        continue-on-error: true
+        run: |
+          python3 tools/horizon.py check --horizon ../horizon --mods "$game" --target-dir ../horizon-target
+          python3 tools/horizon.py test  --horizon ../horizon --mods "$game" --target-dir ../horizon-target
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-logs
+          path: target/horizon-*.log
+          retention-days: 7
+          if-no-files-found: ignore
