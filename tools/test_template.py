@@ -208,8 +208,12 @@ def main():
         unknown = scratch / 'unknown'
         unknown.mkdir()
         (unknown / 'example_mod').mkdir()
+        # A named hook replaces the pinned target: the two are alternatives, and the
+        # manifest refuses both in one injection (`use either target or hook, not both`).
         (unknown / 'example_mod/horizon-mixin.toml').write_text(
-            example.read_text().replace('kind = "HEAD"', 'hook = "no_such_hook"\nhook_version = 1\nkind = "HEAD"', 1))
+            example.read_text().replace(
+                'target = "horizon_client::game::Game<\'_>::break_block"',
+                'hook = "no_such_hook"\nhook_version = 1', 1))
         for file in ('break.rs', 'runtime.rs'):
             (unknown / f'example_mod/{file}').write_bytes((example.parent / file).read_bytes())
         bad = subprocess.run([str(cli), 'plan', '--workspace', str(original),
