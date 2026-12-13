@@ -282,6 +282,38 @@ def a_remote_index_downloads_only_release_files(root):
 
 
 @case
+def a_downloaded_index_still_fetches_its_release_files_over_https(root):
+    """Where an index came from says nothing about where its files are.
+
+    CI downloads index.json with curl, so it is a local file; its entries point at GitHub
+    release URLs. Treating the entry as a local one refused every such download as
+    "unsupported address".
+    """
+    payload = b"12345678"
+    entry = {"name": "x.hnmod", "url": "https://github.com/o/r/releases/download/v1/x.hnmod",
+             "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+    seen = []
+    real = install.read_https
+
+    def fake(url):
+        seen.append(url)
+        return b"12345678"
+
+    install.read_https = fake
+    try:
+        data = install.download(entry, local=True)      # local index, https entry
+    finally:
+        install.read_https = real
+    assert data == b"12345678", data
+    assert seen == [entry["url"]], seen
+    # and a non-https entry in a local index still goes to the local reader
+    try:
+        install.download({**entry, "url": "file:///tmp/x.hnmod"}, local=False)
+    except install.Refused as e:
+        assert "unsupported address" in str(e) or "only an https" in str(e), e
+
+
+@case
 def removing_turns_a_mod_off_and_deletes_its_file(root):
     game = root / "game"
     install.add(bundle(root / "demo_mod-1.0.0.hnmod"), game)

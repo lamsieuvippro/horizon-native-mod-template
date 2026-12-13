@@ -435,7 +435,15 @@ def download(file, local):
         raise Refused(f"{name}: the registry's size is {size} bytes")
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise Refused(f"{name}: the registry's SHA-256 is not 64 hex digits")
-    data = read_file_url(url, local) if local else read_https(url)
+    # Where the index came from says nothing about where the file is: CI downloads the index
+    # with curl (so it is a local file) and its entries point at GitHub releases, which was
+    # refused as "unsupported address". The entry's own address decides.
+    if url.startswith("https://"):
+        data = read_https(url)
+    elif local:
+        data = read_file_url(url, local)
+    else:
+        raise Refused(f"unsupported address {url[:80]}")
     if len(data) != size:
         raise Refused(f"{name}: {len(data)} bytes, the registry's {size}")
     if hashlib.sha256(data).hexdigest() != digest:
