@@ -118,12 +118,24 @@ jobs:
           fi
           python3 tools/install.py names "$RUNNER_TEMP/game" | tee "$RUNNER_TEMP/mods-to-stage.txt"
           echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
+          # horizon.py stages with the pinned transformer; without this it looks for it at
+          # ~/horizon-mixins, which no runner has.
+          echo "HORIZON_MIXINS=$(cd ../horizon-mixins && pwd)" >> "$GITHUB_ENV"
       - name: "Every bundle against the pin: revisions, modules, hooks (nothing compiled)"
         run: python3 tools/check_bundle.py --horizon ../horizon --mods "$game"
       - name: Stage the mods onto the pinned source (the reference repo's native_stage step)
         run: |
+          set +e
+          # The report is stdout (JSON); the stage's own messages are stderr. They stay
+          # apart so the report stays parseable and a failure has something to quote.
           python3 tools/horizon.py stage --horizon ../horizon --mods "$game" \
-            | tee "$RUNNER_TEMP/horizon-stage.json"
+            > "$RUNNER_TEMP/horizon-stage.json" 2> "$RUNNER_TEMP/horizon-stage.err"
+          code=$?
+          cat "$RUNNER_TEMP/horizon-stage.err" >&2
+          if [ "$code" -ne 0 ]; then
+            python3 tools/annotate_log.py "$RUNNER_TEMP/horizon-stage.err" || tail -n 25 "$RUNNER_TEMP/horizon-stage.err"
+            exit "$code"
+          fi
           python3 -c 'import json,sys;r=json.load(open(sys.argv[1]));print("::notice::staged with", ", ".join(r["mods"]))' \
             "$RUNNER_TEMP/horizon-stage.json"
       - name: Keep what was staged, as ios.yml keeps staged-source
