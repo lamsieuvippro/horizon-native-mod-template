@@ -49,14 +49,18 @@ def stage(horizon, stages):
     signature = digest(b"".join(k.encode() + b"\0" + value for k, value in sorted(inputs.items())))
     stages.mkdir(parents=True, exist_ok=True)
     out = stages / signature[:20]
-    if out.exists():
-        marker = json.loads((out / ".horizon-mod-template.json").read_text())
+    marker_path = out / ".horizon-mod-template.json"
+    if marker_path.is_file():
+        marker = json.loads(marker_path.read_text())
         if marker["signature"] != signature:
             raise ValueError(f"stage marker mismatch: {out}")
         for path, expected in marker["files"].items():
             if digest((out / path).read_bytes()) != expected:
                 raise ValueError(f"staged source was edited: {path}; remove this generated stage to rebuild it")
         return out, False
+    # A folder with no marker is not a stage: a cache or an interrupted run may leave the
+    # name behind, and that must be rebuilt, not reported as a broken stage (the CI run that
+    # restored `target/` from its cache found the folder and no marker in it).
     temporary = Path(tempfile.mkdtemp(prefix=".mod-template-stage-", dir=stages))
     try:
         process = subprocess.Popen(["git", "-C", str(horizon), "archive", "--format=tar", PIN], stdout=subprocess.PIPE)
@@ -95,6 +99,9 @@ def stage(horizon, stages):
                  for p in sorted(temporary.rglob("*")) if p.is_file()}
         (temporary / ".horizon-mod-template.json").write_text(json.dumps(
             {"signature": signature, "horizon_revision": PIN, "files": files}, sort_keys=True, indent=2) + "\n")
+        # `temporary` is a fresh folder, so the stage cannot inherit a cache's extra files.
+        if out.is_dir():
+            shutil.rmtree(out)
         os.rename(temporary, out)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -105,15 +112,23 @@ def stage(horizon, stages):
 def unpacked(game, out):
     """Unpack every `.hnmod` of a game folder's `horizon-native-mods/` into `out/<id>/`,
     as `native_mods::installed_mods` does before a build. Returns `out`, or None when
-    `game` is not a game folder."""
+    `game` is not a game folder.
+
+    The folder is keyed by the set's own digests, so a second call with the same game folder
+    reuses it and a different set (another dispatch) unpacks instead of staging the old one.
+    """
     source = game / "horizon-native-mods"
     if not source.is_dir():
         return None
     bundles = sorted(source.glob("*.hnmod"))
     if not bundles:
         return None
-    if out.exists():
+    out = out / digest("".join(f"{p.name}:{digest(p.read_bytes())}" for p in bundles).encode())
+    # A folder left behind by an interrupted run answers nothing: what it holds is the
+    # answer. Existence alone once turned an empty leftover into "no bundle in <folder>".
+    if out.is_dir() and any(out.glob("*/horizon-mixin.toml")):
         return out
+    out.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".bundles-", dir=out.parent))
     try:
         for path in bundles:
@@ -130,6 +145,8 @@ def unpacked(game, out):
                     target = folder / name[len(prefix):]
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(archive.read(name))
+        if out.is_dir():
+            shutil.rmtree(out)
         os.rename(temporary, out)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -140,10 +157,10 @@ def unpacked(game, out):
 def bundles(mods):
     """Every bundle folder of `mods`, sorted by folder name. A game folder (one with
     `horizon-native-mods/`) has its `.hnmod` files unpacked first, into
-    `target/installed/`."""
+    `work/installed/`."""
     if not mods.is_dir():
         raise ValueError(f"--mods is not a directory: {mods}")
-    mods = unpacked(mods, ROOT / "target/installed") or mods
+    mods = unpacked(mods, ROOT / "work/installed") or mods
     found = sorted(p.parent for p in mods.glob("*/horizon-mixin.toml"))
     if not found:
         raise ValueError(
@@ -157,13 +174,16 @@ def mixin_stage(horizon, stages, mods):
     if revision != COMPAT["horizon_mixins_revision"]:
         raise ValueError(f"horizon-mixins must be pinned at {COMPAT['horizon_mixins_revision']}, got {revision}")
     subprocess.run(["git", "-C", str(MIXINS), "diff", "--quiet", "HEAD", "--", "Cargo.toml", "Cargo.lock", "crates"], check=True)
-    applied = bundles(mods)
+    # `bundles` unpacks a game folder's `.hnmod` files; the plan must see that folder, not
+    # the one holding the archives (the CLI finds no manifest in a `.hnmod`).
+    found = unpacked(mods, ROOT / "work/installed") if mods.is_dir() else None
+    applied = bundles(found or mods)
     original, _ = stage(horizon, stages / "original")
     subprocess.run(["cargo", "build", "--locked", "--offline", "--target-dir", str(MIXINS / "target"), "-p", "horizon-mixins-cli"], cwd=MIXINS, check=True, stdout=sys.stderr)
     cli = MIXINS / "target/debug/horizon-mixins"
     output = stages / "modded"
     plan = stages / "plan.json"
-    base = ["--workspace", str(original), "--mods", str(mods)]
+    base = ["--workspace", str(original), "--mods", str(found or mods)]
     subprocess.run([str(cli), "plan", *base, "--out", str(plan)], check=True, capture_output=True, text=True)
     result = subprocess.run([str(cli), "apply", *base, "--out", str(output)], check=True, capture_output=True, text=True)
     report = json.loads(result.stdout)
@@ -194,8 +214,8 @@ def main():
     if target.is_relative_to(horizon):
         parser.error("Cargo target must be outside the original Horizon checkout")
     started = time.monotonic()
-    with lock(ROOT / "target/stage.lock"):
-        output, changed, names = mixin_stage(horizon, ROOT / "target/mixins", mods)
+    with lock(ROOT / "work/stage.lock"):
+        output, changed, names = mixin_stage(horizon, ROOT / "work/stage", mods)
         if target.is_relative_to(output) or output.is_relative_to(target):
             parser.error("Cargo target and generated source stage must be separate")
         report = {"stage": str(output), "stage_changed": changed, "mods": names,

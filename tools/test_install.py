@@ -353,6 +353,36 @@ def a_bundle_that_names_a_missing_hook_is_caught_by_check_bundle(root):
     assert unpacked_report["pinned"] and not unpacked_report["problems"], unpacked_report
 
 
+@case
+def a_leftover_installation_folder_is_repaired_not_trusted(root):
+    """`horizon.unpacked` answers with what a folder holds, not that it exists.
+
+    A run interrupted after `mkdir` leaves an empty `work/installed/<digest>/`; the next
+    run must unpack into it rather than find no bundle there (the CI failure that exposed
+    this: 'no bundle in target/installed/76425e22…').
+    """
+    import shutil
+    import horizon
+    game = root / "game"
+    (game / "horizon-native-mods").mkdir(parents=True)
+    for mod_id in ("demo_mod", "other_mod"):
+        bundle(game / "horizon-native-mods" / f"{mod_id}.hnmod", mod_id=mod_id)
+    out = root / "installed"
+    first = horizon.unpacked(game, out)
+    assert [p.name for p in horizon.bundles(first)] == ["demo_mod", "other_mod"], "unpacked"
+    shutil.rmtree(first)
+    first.mkdir(parents=True)                       # what an interrupted run leaves
+    repaired = horizon.unpacked(game, out)
+    assert [p.name for p in horizon.bundles(repaired)] == ["demo_mod", "other_mod"], \
+        "an empty leftover folder must be unpacked into, not reused"
+    assert horizon.unpacked(game, out) == repaired, "a good folder is reused"
+    third = bundle(game / "horizon-native-mods" / "third.hnmod", mod_id="third")
+    assert third.exists()
+    moved = horizon.unpacked(game, out)
+    assert moved != repaired, "a different set of archives gets its own folder"
+    assert [p.name for p in horizon.bundles(moved)] == ["demo_mod", "other_mod", "third"]
+
+
 def run_real(directory):
     """Read every real `.hnmod`/`.hmod` in `directory`; report what the installer says."""
     rows = []
