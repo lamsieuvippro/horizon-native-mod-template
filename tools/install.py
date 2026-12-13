@@ -435,7 +435,15 @@ def download(file, local):
         raise Refused(f"{name}: the registry's size is {size} bytes")
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise Refused(f"{name}: the registry's SHA-256 is not 64 hex digits")
-    data = read_file_url(url, local) if local else read_https(url)
+    # Where the index came from says nothing about where the file is: CI downloads the index
+    # with curl (so it is a local file) and its entries point at GitHub releases, which was
+    # refused as "unsupported address". The entry's own address decides.
+    if url.startswith("https://"):
+        data = read_https(url)
+    elif local:
+        data = read_file_url(url, local)
+    else:
+        raise Refused(f"unsupported address {url[:80]}")
     if len(data) != size:
         raise Refused(f"{name}: {len(data)} bytes, the registry's {size}")
     if hashlib.sha256(data).hexdigest() != digest:
@@ -724,6 +732,9 @@ def main():
         source = args[0] if not verbose else args[0]
         index, local_files, local = load_source(source)
         if index is not None:
+            # `installable` is what the index's metadata says this game can install. A file
+            # can still be refused once it is read (a `.hmod` carrying `mod.wasm` does), so
+            # this list is a starting point, not a promise; `fetch` is what decides.
             installable, refused, others = [], [], {}
             for project in index.get("projects", []):
                 mod_id = project.get("id") if isinstance(project, dict) else None
@@ -738,7 +749,8 @@ def main():
                     continue
                 installable.append((mod_id, project.get("name", mod_id), version.get("version"), kind))
             for mod_id, name, version, kind in sorted(installable):
-                label = "mixin bundle (.hnmod, built in)" if kind == "bundle" else "content mod (.hmod, installed)"
+                label = ("mixin bundle (.hnmod, built in)" if kind == "bundle"
+                         else "content mod (.hmod, installed)")
                 print(f"{mod_id}\t{name} {version}\t{label}")
             for category, group in groupby(sorted(refused, key=lambda r: r[1]), key=lambda r: r[1]):
                 group = list(group)
