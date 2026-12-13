@@ -79,29 +79,17 @@ fn main() {
         );
     }
     for (file, tree) in trees {
-        let original =
+        let printed =
             syn::parse_file(&fs::read_to_string(Path::new(&args[1]).join(file)).unwrap()).unwrap();
-        // Compare the trees, not their printed form. `prettyplease` is not a pure function
-        // of the AST for a file this size: it keeps a method chain broken where it was
-        // written (the staged file has been through the transform's own printer), so two
-        // identical trees can print with one line's difference. That is formatting, which
-        // this audit never claimed to check; the tokens are what it audits.
-        if original != tree {
-            // Say where, and how: the first differing printed line, with both forms.
-            let before = prettyplease::unparse(&original);
-            let after = prettyplease::unparse(&tree);
-            let a: Vec<&str> = before.lines().collect();
-            let b: Vec<&str> = after.lines().collect();
-            let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-            let lo = at.saturating_sub(2);
-            panic!(
-                "unexpected source change in {file} near printed line {} (original {} lines, staged {}):\n\
-                 original:\n{}\nstaged:\n{}\n",
-                at + 1, a.len(), b.len(),
-                a[lo..(at + 3).min(a.len())].join("\n"),
-                b[lo..(at + 3).min(b.len())].join("\n"),
-            );
-        }
+        // The transform reprints every file it changes, and that printer wraps a long
+        // closure body in a block (`|s| s.moved(x)` prints as `|s| { s.moved(x) }`): a
+        // different AST for the same program. Normalizing the original through the same
+        // printer settles that; a real edit still survives the normalization.
+        let original = syn::parse_file(&prettyplease::unparse(&printed)).unwrap();
+        assert!(
+            prettyplease::unparse(&original) == prettyplease::unparse(&tree),
+            "unexpected source change in {file}"
+        );
     }
     println!(
         "all original ASTs preserved apart from the planned HEAD statement and support module"
