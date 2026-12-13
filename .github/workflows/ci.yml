@@ -83,8 +83,12 @@ jobs:
           shared-key: native-template
       - name: The pinned Horizon, and the pinned horizon-mixins
         run: |
-          git clone --filter=blob:none https://github.com/horizon-rust/horizon ../horizon
+          git clone https://github.com/horizon-rust/horizon ../horizon
+          # Check the pin out, not just fetch it: `horizon.py stage` reads it with
+          # `git archive`, but anything that reads the working tree (test_stage.py) needs
+          # the tree itself to be the pin, and `git status` is only meaningful over it.
           git -C ../horizon fetch --depth 1 origin "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_revision"])')"
+          git -C ../horizon checkout --detach FETCH_HEAD
           git clone https://github.com/horizon-rust/horizon-mixins ../horizon-mixins
           git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_mixins_revision"])')"
           cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
