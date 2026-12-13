@@ -357,7 +357,7 @@ def a_bundle_that_names_a_missing_hook_is_caught_by_check_bundle(root):
 def a_leftover_installation_folder_is_repaired_not_trusted(root):
     """`horizon.unpacked` answers with what a folder holds, not that it exists.
 
-    A run interrupted after `mkdir` leaves an empty `target/installed/<digest>/`; the next
+    A run interrupted after `mkdir` leaves an empty `work/installed/<digest>/`; the next
     run must unpack into it rather than find no bundle there (the CI failure that exposed
     this: 'no bundle in target/installed/76425e22…').
     """
