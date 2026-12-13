@@ -81,10 +81,24 @@ fn main() {
     for (file, tree) in trees {
         let original =
             syn::parse_file(&fs::read_to_string(Path::new(&args[1]).join(file)).unwrap()).unwrap();
-        assert!(
-            prettyplease::unparse(&original) == prettyplease::unparse(&tree),
-            "unexpected source change in {file}"
-        );
+        let before = prettyplease::unparse(&original);
+        let after = prettyplease::unparse(&tree);
+        if before != after {
+            // Say where, and how: the first differing line, with both forms. A bare
+            // "unexpected source change" is not enough to tell a real edit from the
+            // unparser's own normalization of this file.
+            let a: Vec<&str> = before.lines().collect();
+            let b: Vec<&str> = after.lines().collect();
+            let at = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+            let lo = at.saturating_sub(2);
+            panic!(
+                "unexpected source change in {file} at line {} (original {} lines, staged {}):\n\
+                 original:\n{}\nstaged:\n{}\n",
+                at + 1, a.len(), b.len(),
+                a[lo..(at + 3).min(a.len())].join("\n"),
+                b[lo..(at + 3).min(b.len())].join("\n"),
+            );
+        }
     }
     println!(
         "all original ASTs preserved apart from the planned HEAD statement and support module"
