@@ -137,6 +137,12 @@ jobs:
             fi
           fi
           python3 tools/install.py names "$RUNNER_TEMP/game" | tee "$RUNNER_TEMP/mods-to-stage.txt"
+          # Two kinds end up in one game folder and only one of them is compiled: a bundle
+          # (.hnmod, horizon-native-mods/) goes into the staged source, a content mod
+          # (.hmod, horizon-mods/) is assets the game reads at runtime. A dispatch naming
+          # only content mods stages none of them, which is correct but looks like nothing
+          # happened, so say which is which before staging.
+          python3 tools/what_will_stage.py "$RUNNER_TEMP/game"
           echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
           # horizon.py stages with the pinned transformer; without this it looks for it at
           # ~/horizon-mixins, which no runner has.
