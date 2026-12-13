@@ -52,7 +52,17 @@ jobs:
           python3 tools/package.py > target/bundles.json
           python3 tools/check_bundles.py target/bundles.json
       - run: python3 tools/test_install.py
-      - run: python3 tools/test_template.py
+      - name: "Compile both bundles on the stand-in fixture, and audit what changed"
+        run: |
+          set +e
+          python3 tools/test_template.py 2>&1 | tee "$RUNNER_TEMP/test_template.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # The run log lives on a host some networks cannot reach; an annotation
+            # carries the last lines of the failure, encoded as one line.
+            python3 tools/annotate_log.py "$RUNNER_TEMP/test_template.log" || tail -n 25 "$RUNNER_TEMP/test_template.log"
+            exit "$code"
+          fi
   native:
     # The full staging, as the reference repository's ios.yml does it before it builds the
     # app: the pinned source, the mods fetched and checked, applied with the pinned
@@ -78,32 +88,35 @@ jobs:
           git clone https://github.com/horizon-rust/horizon-mixins ../horizon-mixins
           git -C ../horizon-mixins checkout "$(python3 -c 'import json; print(json.load(open("compatibility.json"))["horizon_mixins_revision"])')"
           cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
-      - name: "The mods to build in: this repository's, the game folder's, else the registry's"
+      - name: "The mods to build in: this repository's, a game folder's, and the registry's"
         env:
           MODS: ${{ inputs.mods }}
           GAME: ${{ inputs.game }}
         run: |
           set -euo pipefail
-          # A game folder already holds checked `.hnmod` files (`tools/install.py`).
-          if [ -n "${GAME:-}" ] && compgen -G "$GAME/horizon-native-mods/*.hnmod" >/dev/null; then
-            cp -r "$GAME" "$RUNNER_TEMP/game"
-            echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
-            exit 0
+          mkdir -p "$RUNNER_TEMP"
+          # Every build stages this repository's own bundles, then whatever else was asked
+          # for: a game folder's checked `.hnmod` files and the registry's, all in one game
+          # folder that `horizon.py --mods` unpacks and stages together.
+          python3 tools/package.py > "$RUNNER_TEMP/bundles.json"
+          python3 tools/install.py add target/bundles "$RUNNER_TEMP/game" >/dev/null
+          if [ -n "${GAME:-}" ]; then
+            [ -d "$GAME" ] || { echo "::error::$GAME is not a folder"; exit 1; }
+            python3 tools/install.py add "$GAME/horizon-native-mods" "$RUNNER_TEMP/game" >/dev/null \
+              || echo "::warning::$GAME holds no .hnmod to carry over"
           fi
-          if [ -z "${MODS:-}" ]; then
-            echo "game=target/bundles" >> "$GITHUB_ENV"
-            exit 0
+          if [ -n "${MODS:-}" ]; then
+            # The registry's index, the game's own address; a dispatch that cannot reach it
+            # still stages this repository's bundles.
+            if curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json \
+                 -o "$RUNNER_TEMP/index.json"; then
+              python3 tools/install.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/game" ${MODS//,/ } \
+                || echo "::warning::some mods were refused: see the report above"
+            else
+              echo "::warning::no registry index reachable: staging this repository's bundles only"
+            fi
           fi
-          # The registry's index, the game's own address; a dispatch that cannot reach it
-          # still builds this repository's bundles.
-          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json \
-            -o "$RUNNER_TEMP/index.json" || echo "::warning::no registry index reachable: fetching nothing"
-          mkdir -p "$RUNNER_TEMP/game"
-          ids=${MODS//,/ }
-          if [ -f "$RUNNER_TEMP/index.json" ]; then
-            python3 tools/install.py fetch "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/game" $ids \
-              || echo "::warning::some mods were refused: see the report above"
-          fi
+          python3 tools/install.py names "$RUNNER_TEMP/game" | tee "$RUNNER_TEMP/mods-to-stage.txt"
           echo "game=$RUNNER_TEMP/game" >> "$GITHUB_ENV"
       - name: "Every bundle against the pin: revisions, modules, hooks (nothing compiled)"
         run: python3 tools/check_bundle.py --horizon ../horizon --mods "$game"
