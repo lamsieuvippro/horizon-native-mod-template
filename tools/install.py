@@ -732,6 +732,9 @@ def main():
         source = args[0] if not verbose else args[0]
         index, local_files, local = load_source(source)
         if index is not None:
+            # `installable` is what the index's metadata says this game can install. A file
+            # can still be refused once it is read (a `.hmod` carrying `mod.wasm` does), so
+            # this list is a starting point, not a promise; `fetch` is what decides.
             installable, refused, others = [], [], {}
             for project in index.get("projects", []):
                 mod_id = project.get("id") if isinstance(project, dict) else None
@@ -746,7 +749,8 @@ def main():
                     continue
                 installable.append((mod_id, project.get("name", mod_id), version.get("version"), kind))
             for mod_id, name, version, kind in sorted(installable):
-                label = "mixin bundle (.hnmod, built in)" if kind == "bundle" else "content mod (.hmod, installed)"
+                label = ("mixin bundle (.hnmod, built in)" if kind == "bundle"
+                         else "content mod (.hmod, installed)")
                 print(f"{mod_id}\t{name} {version}\t{label}")
             for category, group in groupby(sorted(refused, key=lambda r: r[1]), key=lambda r: r[1]):
                 group = list(group)
