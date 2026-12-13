@@ -105,15 +105,21 @@ def stage(horizon, stages):
 def unpacked(game, out):
     """Unpack every `.hnmod` of a game folder's `horizon-native-mods/` into `out/<id>/`,
     as `native_mods::installed_mods` does before a build. Returns `out`, or None when
-    `game` is not a game folder."""
+    `game` is not a game folder.
+
+    The folder is keyed by the set's own digests, so a second call with the same game folder
+    reuses it and a different set (another dispatch) unpacks instead of staging the old one.
+    """
     source = game / "horizon-native-mods"
     if not source.is_dir():
         return None
     bundles = sorted(source.glob("*.hnmod"))
     if not bundles:
         return None
+    out = out / digest("".join(f"{p.name}:{digest(p.read_bytes())}" for p in bundles).encode())
     if out.exists():
         return out
+    out.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".bundles-", dir=out.parent))
     try:
         for path in bundles:
@@ -157,13 +163,16 @@ def mixin_stage(horizon, stages, mods):
     if revision != COMPAT["horizon_mixins_revision"]:
         raise ValueError(f"horizon-mixins must be pinned at {COMPAT['horizon_mixins_revision']}, got {revision}")
     subprocess.run(["git", "-C", str(MIXINS), "diff", "--quiet", "HEAD", "--", "Cargo.toml", "Cargo.lock", "crates"], check=True)
-    applied = bundles(mods)
+    # `bundles` unpacks a game folder's `.hnmod` files; the plan must see that folder, not
+    # the one holding the archives (the CLI finds no manifest in a `.hnmod`).
+    found = unpacked(mods, ROOT / "target/installed") if mods.is_dir() else None
+    applied = bundles(found or mods)
     original, _ = stage(horizon, stages / "original")
     subprocess.run(["cargo", "build", "--locked", "--offline", "--target-dir", str(MIXINS / "target"), "-p", "horizon-mixins-cli"], cwd=MIXINS, check=True, stdout=sys.stderr)
     cli = MIXINS / "target/debug/horizon-mixins"
     output = stages / "modded"
     plan = stages / "plan.json"
-    base = ["--workspace", str(original), "--mods", str(mods)]
+    base = ["--workspace", str(original), "--mods", str(found or mods)]
     subprocess.run([str(cli), "plan", *base, "--out", str(plan)], check=True, capture_output=True, text=True)
     result = subprocess.run([str(cli), "apply", *base, "--out", str(output)], check=True, capture_output=True, text=True)
     report = json.loads(result.stdout)

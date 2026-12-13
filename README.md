@@ -108,10 +108,12 @@ cargo fetch --locked --manifest-path ../horizon-mixins/Cargo.toml
 Horizon stays on its existing branch: staging exports the committed pin with `git archive`,
 never checks it out. `tools/horizon.py` verifies the exported files' SHA-256 against
 `compatibility.json`, writes `.horizon-revision`, unpacks the game folder's
-`horizon-native-mods/*.hnmod` into `target/installed/<id>/` (as the launcher's
-`native_mods::installed_mods` does), runs `plan`/`apply` of the pinned horizon-mixins over
-every bundle of `--mods` (default `mixins/`), and records every staged file's digest so an
-edited staged file is rebuilt rather than trusted. A game folder's `.hnmod` files are all
+`horizon-native-mods/*.hnmod` into `target/installed/<digest of the set>/<id>/` (as the
+launcher's `native_mods::installed_mods` does; the digest keys the folder to the archives,
+so a dispatch that names other mods unpacks those instead of staging the previous set), runs
+`plan`/`apply` of the pinned horizon-mixins over every bundle of `--mods` (default
+`mixins/`), and records every staged file's digest so an edited staged file is rebuilt rather
+than trusted. A game folder's `.hnmod` files are all
 staged; the launcher itself skips the ones a player turned off in `horizon-mods.txt`.
 
 ```sh
