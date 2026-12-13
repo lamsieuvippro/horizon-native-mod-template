@@ -21,8 +21,8 @@ is listed per row, and the real files each run read are named.
 | Both `runtime.rs` files as `crates/runtime-tests` compiles them | Run earlier: type-checked by rustc 1.100.1 with their tests |
 | `cargo fmt` / `clippy` / `cargo test --workspace` | **Run in CI:** all three passed in the fixture job of run 49057616008 and of the pull-request run 49057895322. Not run in this sandbox (needs crates) |
 | `python3 tools/test_template.py` | **Run in CI:** passed in the same two runs — both bundles compiled on the stand-in fixture, the AST audit ran, the revision and unknown-hook refusals held. It also found a real test bug worth recording: the unknown-hook case inserted `hook`/`hook_version` beside an existing `target`, which the manifest refuses (`E_MANIFEST`, `use either target or hook, not both`), so the expected `E_HOOK_UNKNOWN` never appeared |
-| `python3 tools/test_stage.py` | Not run here (needs the mixins CLI and a Horizon checkout's Cargo cache) |
-| `python3 tools/horizon.py check` / `test` / `build` | Not run here (needs Horizon's locked crates) |
+| `python3 tools/test_stage.py` | **Run in CI:** passed in the native job of run [49091931573](https://github.com/lamsieuvippro/horizon-native-mod-template/actions/runs/49091931573) and of the run on `main` after #3 merged — the real pinned export staged twice byte-identically (`stage_changed: false`), the plan's schema and ids matching the bundles, the AST audit passing, and the Horizon checkout unchanged in files and `git status`. Wiring it in found four defects: the job never checked the pin out, and the audit compared `prettyplease` output on a 22k-line file whose printer wraps long closure bodies |
+| `python3 tools/horizon.py check` / `test` / `build` | **Run in CI:** the native job's last step runs `check` and `test` against the staged source and passes (`continue-on-error`, so staging is never blocked by it). `build` is not in CI. Not run in this sandbox (no cargo) |
 
 ## What the registry really serves (checked 2026-12-12)
 
