@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import horizon
 from test_template import audit, snapshot
 
@@ -20,14 +21,17 @@ def main():
     with horizon.lock(horizon.ROOT/'target/stage.lock'):
         with tempfile.TemporaryDirectory(prefix='native-stage-test-', dir=horizon.ROOT/'target') as scratch:
             root = Path(scratch)
-            output, changed = horizon.mixin_stage(checkout, root)
-            assert changed
+            output, changed, names = horizon.mixin_stage(checkout, root, horizon.ROOT/'mixins')
+            assert changed and names
             first = snapshot(output)
-            second, changed = horizon.mixin_stage(checkout, root)
+            second, changed, names = horizon.mixin_stage(checkout, root, horizon.ROOT/'mixins')
             assert second == output and not changed and first == snapshot(output)
             plan = json.loads((root/'plan.json').read_text())
             assert plan['schema'] == horizon.COMPAT['mixin_schema']
-            assert len(plan['injections']) == 1 and len(plan['modules']) == 1
+            bundles = {tomllib.loads((b/'horizon-mixin.toml').read_text())['mod']['id']: b
+                       for b in horizon.bundles(horizon.ROOT/'mixins')}
+            assert {item['mod_id'] for item in plan['injections']} == set(bundles)
+            assert len(plan['modules']) == len(bundles)
             original = next((root/'original').glob('*/.horizon-mod-template.json')).parent
             audit(original, output, root/'plan.json')
     assert all((checkout/p).read_bytes() == content for p, content in before.items())

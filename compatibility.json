@@ -1,10 +1,16 @@
 {
-  "horizon_revision": "ba6344a59cb9e755b730dcf02285fc0d33b97d3c",
-  "source_sha256": {
-    "crates/horizon-client/src/game.rs": "043c7853552104e8250b89987f0ff5de86cbcec0abece1d319c268e66644015f"
-  },
+  "horizon_revision": "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca",
   "horizon_repository": "https://github.com/horizon-rust/horizon",
+  "horizon_nightly": "nightly-source/2026-11-08-fdc87ae",
+  "native_hooks_api": 411,
+  "source_sha256": {
+    "crates/horizon-client/src/game.rs": "419c2bdd785f2fef499ae460c41f0bfc125b19fb12a8a8c3cef54b27de4687df",
+    "crates/horizon-client/src/game/native_hooks.rs": "2cb9c8f04dd92484ae22788c61d658a76b34ab74bf9deab06b0e44958eecd5bd",
+    "crates/horizon-client/src/mod_api.rs": "58e955bfe0fea65e4d5cc3e090c132265857c5fe18e1f3da9071a089a395e50b",
+    "native-hooks.json": "a77117a9210a80a52aceb9d489b7d62274d40dc7bbcf624c289a5c3a0b014199"
+  },
   "horizon_mixins_repository": "https://github.com/horizon-rust/horizon-mixins",
-  "horizon_mixins_revision": "d9c83d7096b7ea5b83678da2efdfd6161f74997e",
-  "mixin_schema": 6
+  "horizon_mixins_revision": "5a64af938ec86b00d53d16a408aabc0038fb3e57",
+  "mixin_schema": 6,
+  "game_version": "26.3"
 }
