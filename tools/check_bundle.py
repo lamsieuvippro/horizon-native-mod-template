@@ -63,15 +63,31 @@ def native_hooks(horizon):
 
 
 def read_bundle(path):
-    """(manifest, mixin manifest, files) of a `.hnmod` file or an unpacked bundle folder."""
+    """(manifest, mixin manifest, files, prefix) of a `.hnmod` or an unpacked bundle folder.
+
+    `files` holds every bundled file; `prefix` is how a manifest's `source`/`helper` names
+    map onto them (`mixins/<id>/` inside a `.hnmod`, nothing in an unpacked folder)."""
     path = Path(path)
     if path.is_dir():
-        manifest = json.loads((path / "horizon-native.json").read_text()) if (
-            path / "horizon-native.json").is_file() else {}
-        mod_id = manifest.get("id") or path.name
+        # An unpacked bundle folder (this repository's `mixins/<id>/`, or what a build
+        # unpacks a `.hnmod` into) has no `horizon-native.json` of its own: the `.hnmod`'s
+        # manifest is written at packaging time, from the pin in `compatibility.json`.
+        # Its `[compatibility]` is what it pins, so read the manifest from there.
         mixin = path / "horizon-mixin.toml"
+        mixin_manifest = tomllib.loads(mixin.read_text()) if mixin.is_file() else {}
+        compatibility = mixin_manifest.get("compatibility", {})
+        mod = mixin_manifest.get("mod", {})
+        packed = path / "horizon-native.json"
+        manifest = (json.loads(packed.read_text()) if packed.is_file() else {
+            "id": mod.get("id") or path.name,
+            "version": mod.get("version", "?"),
+            "game": GAME,
+            "horizon": compatibility.get("horizon_revision", ""),
+            "mixins": MIXINS,
+        })
         files = {p.relative_to(path).as_posix(): True for p in path.rglob("*") if p.is_file()}
-        return manifest, (tomllib.loads(mixin.read_text()) if mixin.is_file() else {}), files
+        # An unpacked bundle's own files sit at its root, a `.hnmod`'s under `mixins/<id>/`.
+        return manifest, mixin_manifest, files, ""
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if "horizon-native.json" not in names:
@@ -86,7 +102,7 @@ def read_bundle(path):
         if mixin_path not in names:
             raise ValueError(f"{path.name}: no {mixin_path}")
         text = archive.read(mixin_path)
-    return manifest, tomllib.loads(text.decode("utf-8")), files
+    return manifest, tomllib.loads(text.decode("utf-8")), files, prefix
 
 
 def target_exists(horizon, target):
@@ -114,7 +130,7 @@ def target_exists(horizon, target):
 
 def check(horizon, path):
     """One bundle's report: revision agreement, modules, helpers, hooks, source files."""
-    manifest, mixin, files = read_bundle(path)
+    manifest, mixin, files, prefix = read_bundle(path)
     mod = mixin.get("mod", {})
     compatibility = mixin.get("compatibility", {})
     hooks = native_hooks(horizon)
@@ -135,7 +151,6 @@ def check(horizon, path):
             "horizon-mixins refuses it with E_REVISION (its own launcher pin builds it)"
         )
         return report
-    prefix = f"mixins/{report['id']}/"
     for module in mixin.get("module", []):
         name, source_file = module.get("name"), module.get("source")
         entry = {"id": module.get("id"), "name": name, "source": source_file,

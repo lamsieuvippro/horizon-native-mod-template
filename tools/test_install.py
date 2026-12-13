@@ -320,21 +320,37 @@ def a_bundle_that_names_a_missing_hook_is_caught_by_check_bundle(root):
         '[[injection]]\nid = "missing-hook"\nhook = "not_a_hook"\nkind = "HEAD"\nhelper = "x.rs"\n'
         '[[injection]]\nid = "missing-helper"\nhook = "demo_hook"\nkind = "HEAD"\nhelper = "gone.rs"\n'
     )
+    # An unpacked bundle folder (this repository's `mixins/<id>/`) packs no manifest of its
+    # own: the check reads the pin from its `[compatibility]`, and its files sit at the root.
+    unpacked = root / "demo_mod"
+    unpacked.mkdir()
+    (unpacked / "horizon-mixin.toml").write_text(
+        '[mod]\nid = "demo_mod"\nversion = "2.0.0"\n'
+        f'[compatibility]\nhorizon_revision = "{check_bundle.PIN}"\n'
+        '[[injection]]\nid = "ok"\nhook = "demo_hook"\nkind = "HEAD"\nhelper = "x.rs"\n')
+    (unpacked / "x.rs").write_text("fn x() {}\n")
     path = root / "demo_mod-1.0.0.hnmod"
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("horizon-native.json", json.dumps(manifest))
         archive.writestr("mixins/demo_mod/horizon-mixin.toml", mixin)
         archive.writestr("mixins/demo_mod/x.rs", "fn x() {}\n")
-    old = check_bundle.native_hooks
+    old_source, old_hooks = check_bundle.source, check_bundle.native_hooks
+    # The fake pin has no Git checkout; `git show` answers with one `fn`, and the hooks
+    # are the two names this test gives it.
+    check_bundle.source = lambda _horizon, name: (
+        b"fn demo_hook() {}\n" if name.endswith(".rs") else None)
     check_bundle.native_hooks = lambda _horizon: hooks
     try:
         report = check_bundle.check(horizon, path)
+        unpacked_report = check_bundle.check(horizon, unpacked)
     finally:
-        check_bundle.native_hooks = old
+        check_bundle.source, check_bundle.native_hooks = old_source, old_hooks
     problems = "\n".join(report["problems"])
     assert "no hook 'not_a_hook'" in problems, problems
     assert "helper gone.rs is not in the bundle" in problems, problems
     assert not any(p.startswith("injection ok:") for p in report["problems"]), problems
+    assert report["pinned"], report
+    assert unpacked_report["pinned"] and not unpacked_report["problems"], unpacked_report
 
 
 def run_real(directory):

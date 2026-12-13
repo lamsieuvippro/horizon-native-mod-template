@@ -49,6 +49,26 @@ python3 tools/install.py remove GAME zoom
 (`-v` prints every id). Against the iOS catalog's index it prints 54 content mods and
 `221 more (ios-hmod): …`, because that catalog's native mods are all `[native]` packages.
 
+### Why an installed mod is not copied into `mixins/`
+
+`install.py` turns a registry mod on for the game folder; it does not also copy the bundle
+into `mixins/`. A bundle that pins **this** pin stages here today, from the game folder
+(`tools/horizon.py --mods GAME`), and `mixins/` is this repository's own sources that
+`package.py` publishes. Copying a downloaded bundle in would make it this repository's
+committed source, under the author's licence (Zoomify's is LGPL-3.0-or-later), with no
+update channel and no record of where it came from; the file the game folder keeps is the
+one the registry lists, with its SHA-256.
+
+`tools/check_bundle.py` tells you which case a bundle is: `zoomify-1.1.1.hnmod` (pinned to
+`fdc87aec`/`5a64af9`) stages here; `baritone`, `fast_trading` and `spotify_hud` pin other
+revisions and never will. If you do want one in the tree as a source bundle, copy it and
+check it:
+
+```sh
+unzip -q demo-1.0.0.hnmod 'mixins/*' -d /tmp/x && cp -r /tmp/x/mixins/demo mixins/
+python3 tools/check_bundle.py --horizon ../horizon --mods mixins   # the pin, modules, hooks
+```
+
 `SOURCE` is a registry index (a file or an https URL), a folder of `.hnmod`/`.hmod` files,
 or one file. Each downloaded file is checked against the index's size and SHA-256 before
 it is opened, and against Horizon's own reader rules (`horizon_mods::index::native::
