@@ -95,6 +95,8 @@ def stage(horizon, stages):
                  for p in sorted(temporary.rglob("*")) if p.is_file()}
         (temporary / ".horizon-mod-template.json").write_text(json.dumps(
             {"signature": signature, "horizon_revision": PIN, "files": files}, sort_keys=True, indent=2) + "\n")
+        if out.is_dir():
+            shutil.rmtree(out)
         os.rename(temporary, out)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -117,7 +119,9 @@ def unpacked(game, out):
     if not bundles:
         return None
     out = out / digest("".join(f"{p.name}:{digest(p.read_bytes())}" for p in bundles).encode())
-    if out.exists():
+    # A folder left behind by an interrupted run answers nothing: what it holds is the
+    # answer. Existence alone once turned an empty leftover into "no bundle in <folder>".
+    if out.is_dir() and any(out.glob("*/horizon-mixin.toml")):
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".bundles-", dir=out.parent))
@@ -136,6 +140,8 @@ def unpacked(game, out):
                     target = folder / name[len(prefix):]
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(archive.read(name))
+        if out.is_dir():
+            shutil.rmtree(out)
         os.rename(temporary, out)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
